@@ -1,0 +1,91 @@
+name: Auto Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: version
+        shell: pwsh
+        run: |
+          git fetch --tags --force
+          $max = $null
+          foreach ($t in (git tag -l "v*")) {
+            if ($t -match '^v(\d+)\.(\d+)\.(\d+)$') {
+              $v = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
+              if (-not $max -or $v -gt $max) { $max = $v }
+            }
+          }
+          if ($max) { $next = "{0}.{1}.{2}" -f $max.Major, $max.Minor, ($max.Build + 1) } else { $next = "1.0.0" }
+          while (git tag -l "v$next") {
+            $p = $next.Split('.')
+            $next = "{0}.{1}.{2}" -f $p[0], $p[1], ([int]$p[2] + 1)
+          }
+          Write-Host "Next version: $next"
+          "version=$next" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build single exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\scripts\build.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Prepare release asset
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item dist\win-x64\iis-logs.exe "out\iis-logs-$v-win-x64.exe"
+          Get-FileHash "out\iis-logs-$v-win-x64.exe" -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  iis-logs-$v-win-x64.exe" } | Set-Content "out\iis-logs-$v-win-x64.sha256"
+          Get-Content "out\iis-logs-$v-win-x64.sha256"
+
+      - name: Tag and create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$v" -m "Release v$v"
+          git push origin "v$v"
+          $notes = @"
+          ## IIS Logs v$v
+
+          - Single-file Windows exe (self-contained, no .NET runtime required)
+          - Download: ``iis-logs-$v-win-x64.exe``
+          - SHA256: see ``iis-logs-$v-win-x64.sha256``
+
+          Commit: ${{ github.sha }}
+          "@
+          Set-Content -Path notes.md -Value $notes -Encoding utf8
+          gh release create "v$v" "out\iis-logs-$v-win-x64.exe" "out\iis-logs-$v-win-x64.sha256" --title "v$v" --notes-file notes.md

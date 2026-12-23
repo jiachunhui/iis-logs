@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>iis-logs</AssemblyName>
+    <RootNamespace>IisLogs</RootNamespace>
+    <Version>1.0.0</Version>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="IP2Region.Net" Version="3.0.2" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 前端构建产物内嵌进 exe；web/dist 不存在时也能通过编译 -->
+    <EmbeddedResource Include="..\..\web\dist\**\*">
+      <LogicalName>wwwroot/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <!-- 离线 IP 归属地库（ip2region v4），首次运行解压到数据目录 -->
+    <EmbeddedResource Include="Data\ip2region_v4.xdb">
+      <LogicalName>iislogs.ip2region_v4.xdb</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

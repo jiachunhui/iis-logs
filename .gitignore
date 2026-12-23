@@ -1,0 +1,27 @@
+# 构建产物
+bin/
+obj/
+dist/
+web/node_modules/
+web/dist/
+
+# 本地演示/数据
+.demo/
+.perf/
+.tls/
+.mimosa/
+.zcode/
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+
+# 本地配置与密钥（不要提交）
+config.yaml
+*.pfx
+*.pem
+*.key
+*.db
+*.db-shm
+*.db-wal
