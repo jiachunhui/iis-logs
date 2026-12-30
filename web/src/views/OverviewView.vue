@@ -64,13 +64,14 @@ function renderCharts() {
     const times = agg.value.timeline.map(t => t.time.slice(5))
     timelineChart.setOption({
       tooltip: { trigger: 'axis' },
-      legend: { data: ['请求数', '错误数'], top: 0, textStyle: { fontSize: 11 } },
+      legend: { data: ['请求数', '错误数', '非法请求'], top: 0, textStyle: { fontSize: 11 } },
       grid: { left: 44, right: 16, top: 30, bottom: 26 },
       xAxis: { type: 'category', data: times, axisLabel: { fontSize: 11, hideOverlap: true } },
       yAxis: { type: 'value', axisLabel: { fontSize: 11 } },
       series: [
         { name: '请求数', type: 'line', smooth: true, showSymbol: false, data: agg.value.timeline.map(t => t.count), areaStyle: { opacity: 0.08 }, lineStyle: { width: 2, color: '#2563eb' }, itemStyle: { color: '#2563eb' } },
-        { name: '错误数', type: 'line', smooth: true, showSymbol: false, data: agg.value.timeline.map(t => t.errors), lineStyle: { width: 1.5, color: '#dc2626' }, itemStyle: { color: '#dc2626' } },
+        { name: '错误数', type: 'line', smooth: true, showSymbol: false, data: agg.value.timeline.map(t => t.errors), lineStyle: { width: 1.5, color: '#f59e0b' }, itemStyle: { color: '#f59e0b' } },
+        { name: '非法请求', type: 'line', smooth: true, showSymbol: false, data: agg.value.timeline.map(t => t.threat || 0), areaStyle: { opacity: 0.12 }, lineStyle: { width: 2, color: '#dc2626' }, itemStyle: { color: '#dc2626' } },
       ],
     })
   }
@@ -118,6 +119,15 @@ function toLogs(preset?: string) {
     q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
     q.clearFilter()
     q.addCondition({ field: 'is_bot', op: 'eq', value: 'true' })
+  } else if (preset === 'threat') {
+    q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
+    q.clearFilter()
+    q.addCondition({ field: 'is_threat', op: 'eq', value: 'true' })
+  } else if (preset === 'threat-cat') {
+    // 由 toLogsForThreatCategory 处理，此处兜底
+    q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
+    q.clearFilter()
+    q.addCondition({ field: 'is_threat', op: 'eq', value: 'true' })
   } else {
     q.clearFilter()
     q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
@@ -158,6 +168,25 @@ function toLogsForUrl(url: string) {
   q.clearFilter()
   q.site = 'all'
   q.addCondition({ field: 'uri_stem', op: 'eq', value: url })
+  router.push('/logs')
+}
+const threatCatLabels: Record<string, string> = {
+  sqli: 'SQL 注入', xss: 'XSS 跨站', traversal: '目录穿越', cmdinj: '命令注入',
+  webshell: 'WebShell/敏感文件', scanner: '漏洞扫描探测', badmethod: '可疑 HTTP 方法', badua: '攻击工具 UA',
+}
+function threatLabel(k: string) { return threatCatLabels[k] || k }
+function toLogsForThreatCategory(cat: string) {
+  q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
+  q.clearFilter()
+  q.site = 'all'
+  q.addCondition({ field: 'threat_category', op: 'eq', value: cat })
+  router.push('/logs')
+}
+function toLogsForThreatIp(ip: string) {
+  q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
+  q.clearFilter()
+  q.site = 'all'
+  q.addCondition({ field: 'client_ip', op: 'eq', value: ip })
   router.push('/logs')
 }
 
@@ -222,10 +251,41 @@ onBeforeUnmount(() => {
           <div class="stat-value" style="color: #7c3aed">{{ fmtNumber(agg.botRequests) }}</div>
           <div class="stat-hint">{{ agg.total ? ((agg.botRequests / agg.total) * 100).toFixed(1) : 0 }}% · 点击查看 →</div>
         </div>
+        <div class="stat-card threat-card" style="cursor: pointer" @click="toLogs('threat')">
+          <div class="stat-label"><span class="dot dot-red"></span>非法 / 攻击请求</div>
+          <div class="stat-value" style="color: #dc2626">{{ fmtNumber(agg.threatCount || 0) }}</div>
+          <div class="stat-hint">{{ agg.total ? ((agg.threatCount / agg.total) * 100).toFixed(2) : 0 }}% · 点击查看 →</div>
+        </div>
       </div>
 
       <div v-if="agg.warnings?.length" class="warn-box" style="margin-top: 12px">
         {{ agg.warnings.join('；') }}
+      </div>
+
+      <div v-if="agg.threatCount" class="panel security-panel" style="margin-top: 14px">
+        <div class="panel-head">
+          <span class="panel-title">⚠ 安全分析 · 非法请求</span>
+          <button class="chip chip-threat" @click="toLogs('threat')">查看全部非法请求明细 →</button>
+        </div>
+        <div class="grid-2">
+          <div class="list-body" style="padding: 6px 0">
+            <div class="security-sub">攻击类型分布</div>
+            <div v-for="t in (agg.threatCategories || [])" :key="t.key" class="list-row click-row" @click="toLogsForThreatCategory(t.key)">
+              <span class="threat-badge">{{ threatLabel(t.key) }}</span>
+              <span class="count text-red grow" style="text-align: left; margin-left: 10px">{{ fmtNumber(t.count) }} 条</span>
+              <span class="muted small">{{ ((t.count / agg.threatCount) * 100).toFixed(1) }}%</span>
+            </div>
+          </div>
+          <div class="list-body" style="padding: 6px 0">
+            <div class="security-sub">攻击来源 IP Top</div>
+            <div v-for="x in (agg.topThreatIps || []).slice(0, 10)" :key="x.ip" class="list-row ip-row click-row" @click="toLogsForThreatIp(x.ip)">
+              <span class="mono" style="width: 112px; flex-shrink: 0">{{ x.ip }}</span>
+              <span class="ellipsis muted small grow" :title="x.location">{{ x.location || '未知' }}</span>
+              <span class="threat-badge">{{ x.threatLabel || threatLabel(x.threatCategory || '') }}</span>
+              <span class="count text-red">{{ fmtNumber(x.threatCount) }}</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="grid-2" style="margin-top: 14px">
@@ -405,6 +465,7 @@ onBeforeUnmount(() => {
           <button class="chip" @click="toLogs('slow')">慢请求（&gt; 1000ms）</button>
           <button class="chip chip-bot" @click="toLogs('search')">搜索引擎 / AI 爬虫</button>
           <button class="chip chip-bot" @click="toLogs('bot')">非浏览器请求</button>
+          <button class="chip chip-threat" @click="toLogs('threat')">⚠ 非法 / 攻击请求</button>
         </div>
       </div>
     </template>
@@ -472,6 +533,17 @@ onBeforeUnmount(() => {
 }
 .list-row:hover { background: #f7f9fc; }
 .count { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.threat-badge {
+  display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 8px; border-radius: 5px; font-size: 11.5px; line-height: 18px; font-weight: 600; flex-shrink: 0;
+  background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca;
+}
+.chip-threat { border-color: #fecaca; background: #fef2f2; color: #b91c1c; font-weight: 600; }
+.chip-threat:hover { border-color: #f87171; background: #fee2e2; }
+.security-panel { border-color: #fde0e0; box-shadow: 0 1px 3px rgba(220, 38, 38, 0.06); }
+.security-panel .panel-head { background: #fef7f7; }
+.threat-card { border-color: #fde0e0; }
+.security-sub { font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 16px 8px; }
 @media (max-width: 1100px) {
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
 }

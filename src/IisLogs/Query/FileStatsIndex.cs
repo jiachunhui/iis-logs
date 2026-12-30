@@ -14,7 +14,7 @@ namespace IisLogs.Query;
 /// </summary>
 public sealed class FileStatsIndex
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
 
     private readonly string _dir;
     private readonly ConcurrentDictionary<string, FileStatsSnapshot> _mem = new(StringComparer.OrdinalIgnoreCase);

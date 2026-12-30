@@ -42,6 +42,11 @@ export interface LogRow {
   botLabel?: string
   botName?: string
   isBot?: boolean
+  isThreat?: boolean
+  threatCategory?: string
+  threatLabel?: string
+  threatSeverity?: string
+  threatReason?: string
   serverIp: string
   port?: number
   username: string
@@ -61,6 +66,7 @@ export interface TimelinePoint {
   time: string
   count: number
   errors: number
+  threat?: number
 }
 
 export interface AggregateResult {
@@ -97,6 +103,9 @@ export interface AggregateResult {
   methodCounts: CountItem[]
   hourCounts: HourStat[]
   notFoundIps: IpStat[]
+  threatCount: number
+  threatCategories: CountItem[]
+  topThreatIps: IpStat[]
   statusCounts: CountItem[]
   timeline: TimelinePoint[]
   dataMinTime?: string
@@ -143,6 +152,9 @@ export interface IpStat {
   botName: string
   userAgent: string
   isBot: boolean
+  threatCount?: number
+  threatCategory?: string
+  threatLabel?: string
   lastTime: string
 }
 

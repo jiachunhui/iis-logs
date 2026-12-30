@@ -55,6 +55,11 @@ public sealed class LogRow
     public string BotLabel { get; set; } = "";
     public string BotName { get; set; } = "";
     public bool IsBot { get; set; }
+    public bool IsThreat { get; set; }
+    public string ThreatCategory { get; set; } = "";
+    public string ThreatLabel { get; set; } = "";
+    public string ThreatSeverity { get; set; } = "";
+    public string ThreatReason { get; set; } = "";
 
     [System.Text.Json.Serialization.JsonIgnore] public string File { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] public long Offset { get; set; }
@@ -62,6 +67,7 @@ public sealed class LogRow
     public static LogRow From(LogEntry e, string tzId, IpGeoService? geo = null)
     {
         var bot = BotDetector.ClassifyCached(e.UserAgent);
+        var threat = ThreatDetector.Detect(e);
         return new LogRow
         {
             Timestamp = TimeZones.ToLocalString(e.Timestamp, tzId),
@@ -82,6 +88,11 @@ public sealed class LogRow
             BotLabel = bot.Label,
             BotName = bot.Name,
             IsBot = bot.IsBot,
+            IsThreat = threat.IsThreat,
+            ThreatCategory = threat.Category,
+            ThreatLabel = threat.Label,
+            ThreatSeverity = threat.Severity,
+            ThreatReason = threat.Reason,
             ServerIp = e.ServerIp,
             Port = e.Port,
             Username = e.Username,
@@ -122,6 +133,7 @@ public sealed class TimelinePoint
     public string Time { get; set; } = "";
     public long Count { get; set; }
     public long Errors { get; set; }
+    public long Threat { get; set; }
 }
 
 public sealed class AggregateResult
@@ -160,6 +172,9 @@ public sealed class AggregateResult
     public List<CountItem> MethodCounts { get; set; } = new();
     public List<HourStat> HourCounts { get; set; } = new();
     public List<IpStat> NotFoundIps { get; set; } = new();
+    public long ThreatCount { get; set; }
+    public List<CountItem> ThreatCategories { get; set; } = new();
+    public List<IpStat> TopThreatIps { get; set; } = new();
     public List<CountItem> StatusCounts { get; set; } = new();
     public List<TimelinePoint> Timeline { get; set; } = new();
     public string DataMinTime { get; set; } = "";
@@ -210,6 +225,9 @@ public sealed class IpStat
     public string BotName { get; set; } = "";
     public string UserAgent { get; set; } = "";
     public bool IsBot { get; set; }
+    public long ThreatCount { get; set; }
+    public string ThreatCategory { get; set; } = "";
+    public string ThreatLabel { get; set; } = "";
     public string LastTime { get; set; } = "";
 }
 
@@ -918,6 +936,9 @@ public sealed class AggregateAccumulator
     private long _total, _s2, _s3, _s4, _s5, _so;
     private long _tSum, _tCount, _tMin = long.MaxValue, _tMax = long.MinValue;
     private long _bytesSent;
+    private long _threatTotal;
+    private readonly Dictionary<string, long> _threatCats = new(StringComparer.Ordinal);
+    private readonly Dictionary<long, long> _threatTimeline = new();
     private readonly Dictionary<int, long> _times = new();
     private readonly Dictionary<string, long> _urls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _ips = new(StringComparer.Ordinal);
@@ -945,6 +966,8 @@ public sealed class AggregateAccumulator
         public string BotName = "";
         public string UserAgent = "";
         public bool IsBot;
+        public long ThreatCount;
+        public string ThreatCategory = "";
         public DateTime LastTime;
     }
 
@@ -1031,6 +1054,14 @@ public sealed class AggregateAccumulator
         }
 
         if (e.BytesSent.HasValue) _bytesSent += e.BytesSent.Value;
+
+        var threat = ThreatDetector.Detect(e);
+        if (threat.IsThreat)
+        {
+            _threatTotal++;
+            Increment(_threatCats, threat.Category);
+        }
+
         if (!string.IsNullOrEmpty(e.UriStem)) Increment(_urls, e.UriStem);
         if (!string.IsNullOrEmpty(e.ClientIp)) Increment(_ips, e.ClientIp);
         if (!string.IsNullOrEmpty(e.UserAgent)) Increment(_uas, e.UserAgent);
@@ -1088,6 +1119,7 @@ public sealed class AggregateAccumulator
             ia.Count++;
             if (isError) ia.Errors++;
             if (is404) ia.NotFound404++;
+            if (threat.IsThreat) { ia.ThreatCount++; if (string.IsNullOrEmpty(ia.ThreatCategory)) ia.ThreatCategory = threat.Category; }
             if (e.Timestamp > ia.LastTime) ia.LastTime = e.Timestamp;
             // 同一 IP 若出现多个 UA，以更明确的爬虫类型为准
             if (!ia.IsBot && bot.IsBot)
@@ -1115,6 +1147,7 @@ public sealed class AggregateAccumulator
         var minute = ToLocalMinute(e.Timestamp.Ticks);
         _timeline.TryGetValue(minute, out var cur);
         _timeline[minute] = (cur.Count + 1, cur.Errors + (isError ? 1 : 0));
+        if (threat.IsThreat) Increment(_threatTimeline, minute);
 
         var local = new DateTime(minute * TimeSpan.TicksPerMinute, DateTimeKind.Unspecified);
         var hour = local.Hour;
@@ -1133,6 +1166,8 @@ public sealed class AggregateAccumulator
     {
         Total = _total, S2 = _s2, S3 = _s3, S4 = _s4, S5 = _s5, SO = _so,
         TSum = _tSum, TCount = _tCount, TMin = _tMin, TMax = _tMax, BytesSent = _bytesSent,
+        ThreatTotal = _threatTotal,
+        ThreatCats = new Dictionary<string, long>(_threatCats, StringComparer.Ordinal),
         HourCount = (long[])_hourCount.Clone(), HourErrors = (long[])_hourErrors.Clone(),
         Times = new Dictionary<int, long>(_times),
         Urls = new Dictionary<string, long>(_urls, StringComparer.Ordinal),
@@ -1140,12 +1175,13 @@ public sealed class AggregateAccumulator
         Uas = new Dictionary<string, long>(_uas, StringComparer.Ordinal),
         Status = new Dictionary<int, long>(_status),
         Methods = new Dictionary<string, long>(_methodAgg, StringComparer.Ordinal),
-        Timeline = _timeline.Select(kv => new TimelineSnapshot { Minute = kv.Key, Count = kv.Value.Count, Errors = kv.Value.Errors }).ToList(),
+        Timeline = _timeline.Select(kv => new TimelineSnapshot { Minute = kv.Key, Count = kv.Value.Count, Errors = kv.Value.Errors, Threat = _threatTimeline.TryGetValue(kv.Key, out var th) ? th : 0 }).ToList(),
         IpAgg = _ipAgg.Select(kv => new IpAggSnapshot
         {
             Ip = kv.Key, Count = kv.Value.Count, Errors = kv.Value.Errors, NotFound404 = kv.Value.NotFound404,
             BotCategory = kv.Value.BotCategory, BotLabel = kv.Value.BotLabel, BotName = kv.Value.BotName,
             UserAgent = kv.Value.UserAgent, IsBot = kv.Value.IsBot, LastTimeTicks = kv.Value.LastTime.Ticks,
+            ThreatCount = kv.Value.ThreatCount, ThreatCategory = kv.Value.ThreatCategory,
         }).ToList(),
         BotAgg = _botAgg.Select(kv => new BotAggSnapshot
         {
@@ -1173,14 +1209,20 @@ public sealed class AggregateAccumulator
         {
             _total = s.Total, _s2 = s.S2, _s3 = s.S3, _s4 = s.S4, _s5 = s.S5, _so = s.SO,
             _tSum = s.TSum, _tCount = s.TCount, _tMin = s.TMin, _tMax = s.TMax, _bytesSent = s.BytesSent,
+            _threatTotal = s.ThreatTotal,
         };
+        foreach (var kv in s.ThreatCats) acc._threatCats[kv.Key] = kv.Value;
         foreach (var kv in s.Times) acc._times[kv.Key] = kv.Value;
         foreach (var kv in s.Urls) acc._urls[kv.Key] = kv.Value;
         foreach (var kv in s.Ips) acc._ips[kv.Key] = kv.Value;
         foreach (var kv in s.Uas) acc._uas[kv.Key] = kv.Value;
         foreach (var kv in s.Status) acc._status[kv.Key] = kv.Value;
         foreach (var kv in s.Methods) acc._methodAgg[kv.Key] = kv.Value;
-        foreach (var t in s.Timeline) acc._timeline[t.Minute] = (t.Count, t.Errors);
+        foreach (var t in s.Timeline)
+        {
+            acc._timeline[t.Minute] = (t.Count, t.Errors);
+            if (t.Threat > 0) acc._threatTimeline[t.Minute] = t.Threat;
+        }
         foreach (var ip in s.IpAgg)
         {
             acc._ipAgg[ip.Ip] = new IpAgg
@@ -1188,6 +1230,7 @@ public sealed class AggregateAccumulator
                 Count = ip.Count, Errors = ip.Errors, NotFound404 = ip.NotFound404,
                 BotCategory = ip.BotCategory, BotLabel = ip.BotLabel, BotName = ip.BotName,
                 UserAgent = ip.UserAgent, IsBot = ip.IsBot,
+                ThreatCount = ip.ThreatCount, ThreatCategory = ip.ThreatCategory,
                 LastTime = ip.LastTimeTicks > 0 ? new DateTime(ip.LastTimeTicks, DateTimeKind.Utc) : default,
             };
         }
@@ -1226,6 +1269,9 @@ public sealed class AggregateAccumulator
         _s2 += other._s2; _s3 += other._s3; _s4 += other._s4; _s5 += other._s5; _so += other._so;
         _tSum += other._tSum; _tCount += other._tCount;
         _bytesSent += other._bytesSent;
+        _threatTotal += other._threatTotal;
+        foreach (var kv in other._threatCats) { _threatCats.TryGetValue(kv.Key, out var v); _threatCats[kv.Key] = v + kv.Value; }
+        foreach (var kv in other._threatTimeline) { _threatTimeline.TryGetValue(kv.Key, out var v); _threatTimeline[kv.Key] = v + kv.Value; }
         if (other._tCount > 0)
         {
             if (other._tMin < _tMin) _tMin = other._tMin;
@@ -1250,6 +1296,7 @@ public sealed class AggregateAccumulator
                     Count = kv.Value.Count, Errors = kv.Value.Errors, NotFound404 = kv.Value.NotFound404,
                     BotCategory = kv.Value.BotCategory, BotLabel = kv.Value.BotLabel, BotName = kv.Value.BotName,
                     UserAgent = kv.Value.UserAgent, IsBot = kv.Value.IsBot, LastTime = kv.Value.LastTime,
+                    ThreatCount = kv.Value.ThreatCount, ThreatCategory = kv.Value.ThreatCategory,
                 };
             }
             else
@@ -1257,6 +1304,8 @@ public sealed class AggregateAccumulator
                 ia.Count += kv.Value.Count;
                 ia.Errors += kv.Value.Errors;
                 ia.NotFound404 += kv.Value.NotFound404;
+                ia.ThreatCount += kv.Value.ThreatCount;
+                if (string.IsNullOrEmpty(ia.ThreatCategory)) ia.ThreatCategory = kv.Value.ThreatCategory;
                 if (kv.Value.LastTime > ia.LastTime) ia.LastTime = kv.Value.LastTime;
                 if (!ia.IsBot && kv.Value.IsBot)
                 {
@@ -1403,11 +1452,38 @@ public sealed class AggregateAccumulator
                     Time = DateTimeOffset.FromUnixTimeSeconds(kv.Key * 60).DateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
                     Count = kv.Value.Count,
                     Errors = kv.Value.Errors,
+                    Threat = _threatTimeline.TryGetValue(kv.Key, out var th) ? th : 0,
                 })
                 .ToList(),
+            ThreatCount = _threatTotal,
+            ThreatCategories = _threatCats.OrderByDescending(kv => kv.Value)
+                .Select(kv => new CountItem { Key = kv.Key, Count = kv.Value }).ToList(),
             Warnings = warnings.ToList(),
         };
         res.OtherRequests = Math.Max(0, res.BotRequests);
+
+        // 非法请求发起 IP：按命中威胁数排序
+        res.TopThreatIps = _ipAgg
+            .Where(kv => kv.Value.ThreatCount > 0)
+            .OrderByDescending(kv => kv.Value.ThreatCount)
+            .Take(20)
+            .Select(kv => new IpStat
+            {
+                Ip = kv.Key,
+                Count = kv.Value.Count,
+                Errors = kv.Value.Errors,
+                Location = geo?.GetLocation(kv.Key) ?? "",
+                BotCategory = kv.Value.BotCategory,
+                BotLabel = kv.Value.BotLabel,
+                BotName = kv.Value.BotName,
+                UserAgent = kv.Value.UserAgent,
+                IsBot = kv.Value.IsBot,
+                ThreatCount = kv.Value.ThreatCount,
+                ThreatCategory = kv.Value.ThreatCategory,
+                ThreatLabel = ThreatDetector.CategoryLabel(kv.Value.ThreatCategory),
+                LastTime = TimeZones.ToLocalString(kv.Value.LastTime, tzId),
+            })
+            .ToList();
 
         // IP 明细：按请求数排序，附带归属地与爬虫类型，最多返回 100 条
         res.TopIps = _ipAgg

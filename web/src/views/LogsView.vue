@@ -130,6 +130,7 @@ const quickDefs: Record<string, FilterCondition> = {
   'bot': { field: 'is_bot', op: 'eq', value: 'true' },
   'human': { field: 'is_bot', op: 'eq', value: 'false' },
   'noref': { field: 'referer', op: 'missing' },
+  'threat': { field: 'is_threat', op: 'eq', value: 'true' },
 }
 // 每个快捷项所属维度：同维度内互斥
 const quickGroupOf: Record<string, string> = {
@@ -137,7 +138,7 @@ const quickGroupOf: Record<string, string> = {
   'slow': 'time_taken', 'slow5': 'time_taken',
   'post': 'method', 'static': 'uri_stem',
   'search': 'bot', 'ai': 'bot', 'bot': 'bot', 'human': 'bot',
-  'noref': 'referer',
+  'noref': 'referer', 'threat': 'is_threat',
 }
 const quickActive = computed(() => {
   const active = new Set<string>()
@@ -243,6 +244,22 @@ function filterByBotCategory(cat: string) {
   q.filter.conditions.push({ field: 'bot_category', op: 'eq', value: cat })
   runQuery()
 }
+
+// 非法请求：快捷开关 + 按类型/IP 下钻
+function toggleThreat() { quickFilter('threat') }
+function filterByThreatCategory(cat?: string) {
+  q.filter.conditions = q.filter.conditions.filter(c => c.field !== 'threat_category')
+  if (cat) q.filter.conditions.push({ field: 'threat_category', op: 'eq', value: cat })
+  else q.filter.conditions.push({ field: 'is_threat', op: 'eq', value: 'true' })
+  runQuery()
+}
+const threatCategories = computed(() => agg.value?.threatCategories || [])
+const threatTotal = computed(() => agg.value?.threatCount || 0)
+const threatPanelOpen = ref(false)
+const topThreatIps = computed(() => agg.value?.topThreatIps || [])
+function openThreatPanel() { threatPanelOpen.value = true }
+function viewThreatCategory(cat: string) { threatPanelOpen.value = false; filterByThreatCategory(cat) }
+function viewThreatIp(ip: string) { threatPanelOpen.value = false; filterByIp(ip) }
 
 // 保存过滤器
 const saveModal = ref(false)
@@ -592,6 +609,8 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
           <button class="chip chip-bot" :class="{ active: quickActive.has('bot') }" @click="quickFilter('bot')">非浏览器</button>
           <button class="chip chip-bot" :class="{ active: quickActive.has('human') }" @click="quickFilter('human')">仅浏览器</button>
           <span class="divider"></span>
+          <button class="chip chip-threat" :class="{ active: quickActive.has('threat') }" @click="toggleThreat">⚠ 非法请求<template v-if="threatTotal"> {{ fmtNum(threatTotal) }}</template></button>
+          <span class="divider"></span>
           <button class="chip" :class="{ active: builderOpen }" @click="builderOpen = !builderOpen">+ 自定义条件</button>
           <button class="chip" @click="saveModal = true">保存过滤器</button>
           <select v-if="savedFilters.length" class="saved-select" @change="(e: any) => { const f = savedFilters.find(s => s.id == e.target.value); if (f) applySaved(f); e.target.value = '' }">
@@ -672,6 +691,10 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
         <span class="sum-label">非浏览器请求</span>
         <span class="sum-value" :class="{ 'text-purple': agg.botRequests > 0 }">{{ fmtNum(agg.botRequests) }}</span>
       </div>
+      <div class="sum-item" title="命中 SQL 注入 / XSS / 目录穿越 / 命令注入 / WebShell / 扫描探测等攻击特征的请求">
+        <span class="sum-label">非法请求</span>
+        <span class="sum-value clickable" :class="threatTotal ? 'text-red' : ''" @click="threatTotal ? openThreatPanel() : toggleThreat()">{{ fmtNum(threatTotal) }}</span>
+      </div>
       <div class="sum-item">
         <span class="sum-label">P95 耗时</span>
         <span class="sum-value">{{ fmtMs(agg.timeP95Ms) }}</span>
@@ -685,6 +708,7 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
         <span class="sum-value small-value">查询 {{ elapsedMs }} ms<template v-if="summaryElapsedMs"> · 统计 {{ summaryElapsedMs }} ms</template></span>
       </div>
       <div class="spacer"></div>
+      <NButton v-if="threatTotal" size="small" type="error" secondary @click="openThreatPanel">⚠ 安全分析（{{ fmtNum(threatTotal) }}）</NButton>
       <NButton size="small" secondary @click="openIpPanel">IP / 爬虫分析</NButton>
       <NButton size="small" secondary @click="goAi">用 AI 分析当前结果 →</NButton>
       <NButton size="small" @click="openExport">导出结果</NButton>
@@ -724,13 +748,13 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
             <div :style="{ transform: `translateY(${visibleRows.start * ROW_HEIGHT}px)` }">
               <div
                 v-for="(r, idx) in visibleRows.items" :key="visibleRows.start + idx"
-                class="tr" :style="{ height: ROW_HEIGHT + 'px' }"
+                class="tr" :class="{ 'tr-threat': r.isThreat }" :style="{ height: ROW_HEIGHT + 'px' }"
                 @click="openDetail(r)"
               >
                 <div class="td mono" style="width: 128px">{{ r.timestamp.slice(5) }}</div>
                 <div class="td ellipsis col-site" style="width: 110px" :title="r.site">{{ r.site }}</div>
                 <div class="td mono" style="width: 46px; font-size: 12px">{{ r.method }}</div>
-                <div class="td ellipsis grow mono" :title="r.url">{{ r.url }}</div>
+                <div class="td ellipsis grow mono" :title="r.threatReason || r.url"><span v-if="r.isThreat" class="threat-badge" :class="'sev-' + r.threatSeverity" @click.stop="filterByThreatCategory(r.threatCategory)">{{ r.threatLabel }}</span>{{ r.url }}</div>
                 <div class="td" style="width: 56px">
                   <span class="status-badge" :class="statusClass(r.status)">{{ r.status ?? '-' }}<template v-if="r.subStatus">.{{ r.subStatus }}</template></span>
                 </div>
@@ -764,6 +788,13 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
           <NButton v-if="detail.userAgent" size="small" @click="filterBy('user_agent', detail.userAgent)">按此 UA 过滤</NButton>
           <NButton v-if="detail.referer" size="small" @click="filterBy('referer', detail.referer)">按此 Referer 过滤</NButton>
           <NButton v-if="detail.botCategory" size="small" @click="detailOpen = false; filterByBotCategory(detail.botCategory)">按此客户端类型过滤</NButton>
+          <NButton v-if="detail.isThreat" size="small" type="error" @click="detailOpen = false; filterByThreatCategory(detail.threatCategory)">按此威胁类型过滤</NButton>
+        </div>
+        <div v-if="detail.isThreat" class="threat-detail" :class="'sev-border-' + detail.threatSeverity">
+          <div class="threat-title">⚠ 命中非法请求特征：<strong>{{ detail.threatLabel }}</strong>
+            <span class="sev-tag" :class="'sev-' + detail.threatSeverity">{{ { high: '高危', medium: '中危', low: '低危' }[detail.threatSeverity || 'low'] }}</span>
+          </div>
+          <div class="threat-reason">{{ detail.threatReason }}</div>
         </div>
         <div class="kv-grid">
           <div class="k">时间（本地）</div><div class="v mono">{{ detail.timestamp }}</div>
@@ -903,6 +934,58 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
       <template #footer>
         <div class="row" style="justify-content: flex-end">
           <NButton @click="ipPanelOpen = false">关闭</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 安全分析 / 非法请求弹窗 -->
+    <NModal v-model:show="threatPanelOpen" preset="card" title="⚠ 安全分析 · 非法请求" style="width: 920px; max-width: 96vw">
+      <div class="threat-summary">
+        当前查询条件下共识别到 <strong class="text-red">{{ fmtNum(threatTotal) }}</strong> 条非法 / 攻击请求
+        <span class="muted">（占 {{ agg?.total ? ((threatTotal / agg.total) * 100).toFixed(2) : 0 }}%，扫描 {{ fmtNum(agg?.scannedLines || 0) }} 行）</span>
+      </div>
+      <div v-if="!threatTotal" class="empty">未发现命中攻击特征的请求</div>
+      <template v-else>
+        <div class="grid-2" style="margin-top: 12px">
+          <div>
+            <div class="panel-title" style="margin-bottom: 8px">攻击类型分布</div>
+            <table class="ip-table">
+              <thead><tr><th>类型</th><th style="text-align:right">次数</th><th style="text-align:right">占比</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="t in threatCategories" :key="t.key">
+                  <td><span class="threat-badge sev-tag-inline">{{ { sqli:'SQL 注入', xss:'XSS 跨站', traversal:'目录穿越', cmdinj:'命令注入', webshell:'WebShell/敏感文件', scanner:'漏洞扫描探测', badmethod:'可疑 HTTP 方法', badua:'攻击工具 UA' }[t.key] || t.key }}</span></td>
+                  <td class="mono" style="text-align:right">{{ fmtNum(t.count) }}</td>
+                  <td class="mono" style="text-align:right">{{ threatTotal ? ((t.count / threatTotal) * 100).toFixed(1) : 0 }}%</td>
+                  <td><button class="chip" @click="viewThreatCategory(t.key)">查看</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <div class="panel-title" style="margin-bottom: 8px">攻击来源 IP Top</div>
+            <div class="ip-table-wrap" style="max-height: 300px">
+              <table class="ip-table">
+                <thead><tr><th>IP</th><th>归属地</th><th>主要类型</th><th style="text-align:right">命中</th><th style="text-align:right">总请求</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="x in topThreatIps" :key="x.ip">
+                    <td class="mono">{{ x.ip }}</td>
+                    <td><div class="ellipsis" style="max-width: 120px" :title="x.location">{{ x.location || '未知' }}</div></td>
+                    <td>{{ x.threatLabel || '-' }}</td>
+                    <td class="mono text-red" style="text-align:right">{{ fmtNum(x.threatCount) }}</td>
+                    <td class="mono" style="text-align:right">{{ fmtNum(x.count) }}</td>
+                    <td><button class="chip" @click="viewThreatIp(x.ip)">查看</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="muted small" style="margin-top: 12px">提示：识别基于请求特征（URL / 查询串 / 方法 / UA）的规则匹配，可能存在误报或漏报；点击「查看」在日志明细中核对原始请求。</div>
+      </template>
+      <template #footer>
+        <div class="row" style="justify-content: flex-end">
+          <NButton @click="threatPanelOpen = false">关闭</NButton>
+          <NButton type="error" @click="threatPanelOpen = false; toggleThreat()">只看非法请求明细</NButton>
         </div>
       </template>
     </NModal>
@@ -1059,9 +1142,34 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
 .export-history { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
 .export-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
 .export-row .mono { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-threat { border-color: #fecaca; background: #fef2f2; color: #b91c1c; font-weight: 600; }
+.chip-threat.active { border-color: #dc2626; background: #fee2e2; color: #991b1b; }
+.chip-threat:hover { border-color: #f87171; background: #fee2e2; }
+.tr-threat { background: #fff7f7; }
+.tr-threat:hover { background: #feecec; }
+.threat-badge {
+  display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px;
+  font-size: 11px; line-height: 17px; font-weight: 600; vertical-align: middle;
+  background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; cursor: pointer; white-space: nowrap;
+}
+.threat-badge.sev-medium { background: #fef3c7; color: #b45309; border-color: #fde68a; }
+.threat-badge.sev-low { background: #f1f3f7; color: #64748b; border-color: #e2e8f0; }
+.sev-tag-inline { cursor: default; }
+.clickable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.threat-summary { font-size: 13.5px; color: var(--text); background: #fef7f7; border: 1px solid #fde0e0; border-radius: 8px; padding: 10px 12px; }
+.threat-detail { margin-bottom: 14px; padding: 10px 12px; border-radius: 8px; background: #fef7f7; border-left: 3px solid #dc2626; }
+.threat-detail.sev-border-medium { background: #fffbeb; border-left-color: #d97706; }
+.threat-detail.sev-border-low { background: #f8fafc; border-left-color: #64748b; }
+.threat-title { font-size: 13.5px; color: #b91c1c; margin-bottom: 4px; }
+.threat-reason { font-size: 12.5px; color: #475467; word-break: break-all; }
+.sev-tag { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: #fee2e2; color: #b91c1c; }
+.sev-tag.sev-medium { background: #fef3c7; color: #b45309; }
+.sev-tag.sev-low { background: #eef2f7; color: #64748b; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 1100px) {
   .col-site { display: none !important; }
 }
+@media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } }
 @media (max-width: 1300px) {
   .col-referer { display: none !important; }
 }

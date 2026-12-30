@@ -29,6 +29,7 @@ public sealed class FileStatsSnapshot
     public long TMin { get; set; } = long.MaxValue;
     public long TMax { get; set; } = long.MinValue;
     public long BytesSent { get; set; }
+    public long ThreatTotal { get; set; }
     public long[] HourCount { get; set; } = new long[24];
     public long[] HourErrors { get; set; } = new long[24];
 
@@ -39,6 +40,7 @@ public sealed class FileStatsSnapshot
     public Dictionary<string, long> Uas { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<int, long> Status { get; set; } = new();
     public Dictionary<string, long> Methods { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, long> ThreatCats { get; set; } = new(StringComparer.Ordinal);
     public List<TimelineSnapshot> Timeline { get; set; } = new();
     public List<IpAggSnapshot> IpAgg { get; set; } = new();
     public List<BotAggSnapshot> BotAgg { get; set; } = new();
@@ -51,6 +53,7 @@ public sealed class TimelineSnapshot
     public long Minute { get; set; }
     public long Count { get; set; }
     public long Errors { get; set; }
+    public long Threat { get; set; }
 }
 
 public sealed class IpAggSnapshot
@@ -64,6 +67,8 @@ public sealed class IpAggSnapshot
     public string BotName { get; set; } = "";
     public string UserAgent { get; set; } = "";
     public bool IsBot { get; set; }
+    public long ThreatCount { get; set; }
+    public string ThreatCategory { get; set; } = "";
     public long LastTimeTicks { get; set; }
 }
 

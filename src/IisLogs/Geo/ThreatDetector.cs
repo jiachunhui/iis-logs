@@ -1,0 +1,253 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using IisLogs.Logs;
+
+namespace IisLogs.Geo;
+
+public readonly record struct ThreatInfo(bool IsThreat, string Category, string Label, string Severity, string Reason)
+{
+    public static readonly ThreatInfo None = new(false, "", "", "", "");
+}
+
+/// <summary>
+/// 基于特征的非法/攻击请求识别：SQL 注入、XSS、目录穿越、命令注入、WebShell 与敏感文件探测、
+/// 漏洞扫描器、可疑 HTTP 方法、攻击工具 UA。对 URL 的原始形态与百分号解码形态同时匹配，
+/// 以捕获 %2e%2e、%27、%3cscript 之类编码绕过。仅做单条请求特征判断，命中即返回最高优先级类别。
+/// </summary>
+public static class ThreatDetector
+{
+    public const string SqlI = "sqli";
+    public const string Xss = "xss";
+    public const string Traversal = "traversal";
+    public const string CmdI = "cmdinj";
+    public const string Webshell = "webshell";
+    public const string Scanner = "scanner";
+    public const string BadMethod = "badmethod";
+    public const string BadUa = "badua";
+
+    // 命中优先级：越靠前越优先作为主类别
+    private static readonly string[] Priority = { SqlI, CmdI, Traversal, Xss, Webshell, BadUa, Scanner, BadMethod };
+
+    private static readonly RegexOptions Rx = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+
+    // 快速触发字符：解码后 URL 含其一才跑正则，降低普通请求的开销。
+    // 刻意不含 . = & 这类普通查询串里高频出现的字符。
+    private static readonly char[] TriggerChars =
+        { '\'', '"', '<', '>', '(', ')', ';', '|', '$', '`', '\\', '%' };
+
+    // 强特征字面量（已小写，对 raw + decoded 合并串做 IndexOf）
+    private static readonly (string Cat, string Reason, string[] Needles)[] LiteralRules =
+    {
+        (SqlI, "SQL 注入关键字", new[]
+        {
+            "union select", "union all select", "union distinct select", "information_schema",
+            "xp_cmdshell", "sp_executesql", "waitfor delay", "sleep(", "benchmark(", "load_file(",
+            "into outfile", "into dumpfile", "group_concat(", "concat_ws(", "extractvalue(", "updatexml(",
+            "pg_sleep(", "@@version", "version()", "table_name from", "column_name from", "0x28", "0x756e696f6e",
+            "or 1=1", "or 1 = 1", "and 1=1", "or 0=0", "or true--", "or '1'='1", "having 1=1", "admin'--",
+            "or 2>1", "and 2>1", "' or ", "\" or ", "' and ", "1'='1",
+        }),
+        (Xss, "XSS 注入特征", new[]
+        {
+            "<script", "</script", "javascript:", "vbscript:", "onerror=", "onload=", "onclick=", "onmouseover=",
+            "onfocus=", "onanimationstart=", "onbeforescriptexecute=", "<svg", "<iframe", "<object", "<embed",
+            "document.cookie", "window.location", "location.href", "srcdoc=", "formaction=", "data:text/html",
+        }),
+        (Traversal, "目录穿越特征", new[]
+        {
+            "../", "..\\", "..%2f", "..%5c", "%2e%2e", "%2e/", "..%c0%af", "..%c1%9c", ".%2f", "%2e%2e%2f",
+            "/etc/passwd", "/etc/shadow", "boot.ini", "win.ini", "system.ini", "\\windows\\", "/proc/self",
+            "%00", "\0",
+        }),
+        (CmdI, "命令注入特征", new[]
+        {
+            "${jndi:", "ldap://", "rmi://", "dns:", "cmd.exe", "/bin/bash", "/bin/sh", "/bin/nc", "powershell",
+            "-enc ", "whoami", "ifconfig", "/dev/tcp", "%60", "$(", ";cat ", "|cat ", "|/bin/", ";wget ", ";curl ",
+            "|wget ", "|curl ", "nslookup ", "ping -n", "ping%20-n", "cat /etc/", "/etc/passwd;", "&&cat", "||cat",
+        }),
+        (Webshell, "WebShell / 敏感文件", new[]
+        {
+            "webshell", "cmd.asp", "shell.asp", "sunway", "uplize", "tunnel.jsp", "cmdjsp",
+            "b374k", "c99.php", "r57.php", "wso.php", "backdoor", "eval(base64", "base64_decode", "assert(",
+            "system(", "passthru(", "shell_exec", "proc_open", "pcntl_", "/.env", "wp-config.php", "/web.config",
+            "/.git/", "/.svn/", "/.ds_store", "/.bash_history", "/id_rsa", "/.htaccess", "access.log.bak",
+            "database.mdb", "/data.mdb", "/db.mdb", ".sql.gz", "backup.zip", "backup.sql", "/www.zip", "/web.zip",
+            "/shell.php", "/x.php", "/info.php", "/uploadfile", "/crossdomain.xml",
+        }),
+        (Scanner, "漏洞扫描 / 探测路径", new[]
+        {
+            "/phpmyadmin", "/myadmin", "/pma/", "/adminer", "/manager/html", "/manager/text", "/host-manager",
+            "/jmx-console", "/web-console", "/actuator", "/druid/", "/solr/admin", "/tiny_mce",
+            "/kindeditor", "/ueditor", "/ewebeditor", "/fckeditor", "/ckeditor", "/filemanager", "/elfinder",
+            "/xmlrpc.php", "/wp-login", "/wp-admin", "/vendor/phpunit", "/setup.cgi", "/phpunit",
+            "/phpinfo", "/server-status", "/server-info", "/boaform", "/gponform", "/login.uap", "/cgi-bin/",
+            "/wpscan", "/admin/config", "/wp-content/plugins/duplicator", "/struts/action", "/servlet/",
+            "/web-console/", "/console/login", "/_profiler", "/telescope", "/horizon", "/oauth/token",
+        }),
+    };
+
+    // 需要正则的组合特征
+    private static readonly (string Cat, string Reason, Regex Rx)[] RegexRules =
+    {
+        (SqlI, "SQL 布尔/报错注入", new Regex(@"('|%27|\b)\s*(or|and)\s+(['""]?\d+['""]?\s*[=<>]|\btrue\b|\bfalse\b)|'\s*(or|and)\s*'", Rx)),
+        (SqlI, "SQL 注释/堆叠", new Regex(@"(\-\-|/\*!|;)\s*(drop|delete|insert|update|select|union)\b|\bunion\b[\s/+]*\bselect\b|/\*\w+\*/", Rx)),
+        (Xss, "XSS 标签/事件", new Regex(@"<\s*(script|img|svg|iframe|a|body|input|object|details|marquee)\b|%3cscript|&#x?0*3c", Rx)),
+        (CmdI, "命令拼接/管道", new Regex(@"[;|&`]?\s*(cat|ls|rm|wget|curl|nc|bash|sh|whoami)\s+[;&|`]|%3b|%7c", Rx)),
+        (Traversal, "多重/异常编码穿越", new Regex(@"%25[0-9a-f]{2}|%c0%af|%e0%80%af|\.\./\.\./|%2e%2e%2f", Rx)),
+    };
+
+    // 攻击工具 / 扫描器 User-Agent
+    private static readonly Regex AttackUaRx = new(
+        @"sqlmap|nikto|nuclei|nmap|masscan|zgrab|dirsearch|acunetix|appscan|nessus|openvas|wpscan|awvs|netsparker|webinspect|havij|w3af|arachni|whatweb|brutesa|china[ _]?chopper|蚁剑|冰蝎|哥斯拉|godzilla|scapy|hydra|medusa|dirbuster|gobuster|wfuzz|httpclient exploit|curl/.*(?:-d|--data|shell)",
+        Rx);
+
+    private static readonly HashSet<string> StandardMethods = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE", "CONNECT",
+    };
+
+    public static ThreatInfo Detect(LogEntry e)
+    {
+        string hay;
+        try
+        {
+            var raw = string.IsNullOrEmpty(e.UriQuery) ? e.UriStem : e.UriStem + "?" + e.UriQuery;
+            var decoded = PercentDecode(raw);
+            hay = decoded == raw ? raw.ToLowerInvariant() : (raw + " " + decoded).ToLowerInvariant();
+        }
+        catch
+        {
+            hay = ((e.UriStem ?? "") + " " + (e.UriQuery ?? "")).ToLowerInvariant();
+        }
+
+        var hits = new List<(string Cat, string Reason)>(2);
+
+        // URL 类特征
+        foreach (var (cat, reason, needles) in LiteralRules)
+        {
+            foreach (var n in needles)
+            {
+                if (hay.Contains(n, StringComparison.Ordinal)) { hits.Add((cat, reason)); break; }
+            }
+        }
+        if (hay.Length > 0 && HasTrigger(hay))
+        {
+            foreach (var (cat, reason, rx) in RegexRules)
+            {
+                try { if (rx.IsMatch(hay)) hits.Add((cat, reason)); }
+                catch (RegexMatchTimeoutException) { }
+            }
+        }
+
+        // HTTP 方法
+        var m = (e.Method ?? "").Trim();
+        if (m.Length > 0 && (m.Equals("TRACE", StringComparison.OrdinalIgnoreCase) || m.Equals("CONNECT", StringComparison.OrdinalIgnoreCase) || !StandardMethods.Contains(m)))
+            hits.Add((BadMethod, $"可疑方法 {m}"));
+
+        // User-Agent
+        if (!string.IsNullOrWhiteSpace(e.UserAgent) && AttackUaRx.IsMatch(e.UserAgent))
+            hits.Add((BadUa, "攻击/扫描工具 UA"));
+
+        if (hits.Count == 0) return ThreatInfo.None;
+        return PickPrimary(hits);
+    }
+
+    private static ThreatInfo PickPrimary(List<(string Cat, string Reason)> hits)
+    {
+        string bestCat = hits[0].Cat;
+        int bestRank = int.MaxValue;
+        var reason = hits[0].Reason;
+        var cats = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var h in hits)
+        {
+            cats.Add(h.Cat);
+            var rank = Array.IndexOf(Priority, h.Cat);
+            if (rank >= 0 && rank < bestRank) { bestRank = rank; bestCat = h.Cat; reason = h.Reason; }
+        }
+        // 附加类别（除主类别外）拼进 reason，方便看到全部命中类型
+        var others = cats.Where(c => c != bestCat).Select(CategoryLabel);
+        var label = CategoryLabel(bestCat);
+        var full = reason;
+        if (others.Any()) full += "；另命中：" + string.Join("、", others);
+        return new ThreatInfo(true, bestCat, label, SeverityOf(bestCat), full);
+    }
+
+    private static bool HasTrigger(string s)
+    {
+        foreach (var c in TriggerChars)
+            if (s.IndexOf(c) >= 0) return true;
+        return false;
+    }
+
+    public static string CategoryLabel(string category) => category switch
+    {
+        SqlI => "SQL 注入",
+        Xss => "XSS 跨站",
+        Traversal => "目录穿越",
+        CmdI => "命令注入",
+        Webshell => "WebShell/敏感文件",
+        Scanner => "漏洞扫描探测",
+        BadMethod => "可疑 HTTP 方法",
+        BadUa => "攻击工具 UA",
+        _ => "其他可疑",
+    };
+
+    public static string SeverityLabel(string severity) => severity switch
+    {
+        "high" => "高危",
+        "medium" => "中危",
+        _ => "低危",
+    };
+
+    public static string SeverityOf(string category) => category switch
+    {
+        SqlI or Xss or CmdI or Traversal or Webshell or BadUa => "high",
+        Scanner or BadMethod => "medium",
+        _ => "low",
+    };
+
+    /// <summary>解码 %XX 序列（UTF-8 / GBK 兼容），仅用于威胁匹配，异常时回退原文。</summary>
+    private static string PercentDecode(string s)
+    {
+        if (string.IsNullOrEmpty(s) || (!s.Contains('%') && !s.Contains('+'))) return s;
+        try
+        {
+            var bytes = new List<byte>(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '%' && i + 2 < s.Length && TryHex(s[i + 1], out var h1) && TryHex(s[i + 2], out var h2))
+                {
+                    bytes.Add((byte)((h1 << 4) | h2));
+                    i += 2;
+                }
+                else if (c == '+')
+                {
+                    bytes.Add((byte)' ');
+                }
+                else if (c < 128)
+                {
+                    bytes.Add((byte)c);
+                }
+                else
+                {
+                    bytes.AddRange(Encoding.UTF8.GetBytes(c.ToString()));
+                }
+            }
+            return LineDecoder.Decode(bytes.ToArray(), 0, bytes.Count);
+        }
+        catch
+        {
+            return s;
+        }
+    }
+
+    private static bool TryHex(char c, out int value)
+    {
+        if (c >= '0' && c <= '9') { value = c - '0'; return true; }
+        if (c >= 'a' && c <= 'f') { value = c - 'a' + 10; return true; }
+        if (c >= 'A' && c <= 'F') { value = c - 'A' + 10; return true; }
+        value = 0;
+        return false;
+    }
+}

@@ -51,6 +51,9 @@ public static class FieldCatalog
         new("bot_category", "客户端类型", "string", new[] { "eq", "ne", "in", "not_in", "exists", "missing" }),
         new("bot_name", "爬虫/客户端名称", "string", StringOps),
         new("is_bot", "是否非浏览器", "string", new[] { "eq", "ne" }),
+        new("is_threat", "是否非法请求", "string", new[] { "eq", "ne" }),
+        new("threat_category", "威胁类型", "string", new[] { "eq", "ne", "contains", "in", "not_in", "exists", "missing" }),
+        new("threat_severity", "威胁等级", "string", new[] { "eq", "ne", "in", "not_in" }),
         new("server_ip", "服务器 IP", "string", StringOps),
         new("username", "用户名", "string", StringOps),
         new("user_agent", "User-Agent", "string", StringOps),
@@ -78,6 +81,10 @@ public static class FieldCatalog
         ["ip_location"] = "client_location", ["location"] = "client_location", ["归属地"] = "client_location",
         ["client_type"] = "bot_category", ["bot"] = "bot_category", ["botcategory"] = "bot_category",
         ["botname"] = "bot_name", ["isbot"] = "is_bot", ["is-bot"] = "is_bot",
+        ["isthreat"] = "is_threat", ["is-threat"] = "is_threat", ["threat"] = "threat_category",
+        ["threattype"] = "threat_category", ["threat_cat"] = "threat_category", ["threatcategory"] = "threat_category",
+        ["threatseverity"] = "threat_severity", ["severity"] = "threat_severity",
+        ["非法"] = "is_threat", ["攻击"] = "threat_category",
         ["cs(user-agent)"] = "user_agent", ["useragent"] = "user_agent", ["ua"] = "user_agent",
         ["cs(referer)"] = "referer", ["referrer"] = "referer",
         ["sc-status"] = "status", ["code"] = "status",
@@ -322,6 +329,9 @@ public static class FilterCompiler
             "bot_category" => e => BotDetector.ClassifyCached(e.UserAgent).Category,
             "bot_name" => e => BotDetector.ClassifyCached(e.UserAgent).Name,
             "is_bot" => e => BotDetector.ClassifyCached(e.UserAgent).IsBot ? "true" : "false",
+            "is_threat" => e => ThreatDetector.Detect(e).IsThreat ? "true" : "false",
+            "threat_category" => e => ThreatDetector.Detect(e).Category,
+            "threat_severity" => e => ThreatDetector.Detect(e).Severity,
             "server_ip" => e => e.ServerIp,
             "username" => e => e.Username,
             "user_agent" => e => e.UserAgent,
@@ -399,6 +409,8 @@ public static class FilterCompiler
             return true;
         var bot = BotDetector.ClassifyCached(e.UserAgent);
         if (C(bot.Name, s) || C(bot.Label, s)) return true;
+        var threat = ThreatDetector.Detect(e);
+        if (threat.IsThreat && (C(threat.Category, s) || C(threat.Label, s) || C(threat.Severity, s) || C(threat.Reason, s))) return true;
         if (geo != null && C(geo.GetLocation(e.ClientIp), s)) return true;
         if (e.Extra != null)
         {

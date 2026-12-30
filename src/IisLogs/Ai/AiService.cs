@@ -66,8 +66,9 @@ public class AiService
 
     public const string FilterSystemPrompt =
         "你是一个日志过滤条件生成器。根据用户描述生成 JSON，格式：{\"logic\":\"and\",\"conditions\":[{\"field\":\"status\",\"op\":\"gte\",\"value\":\"500\"}]}。\n" +
-        "可用字段：timestamp, site, status, status_class, method, uri_stem, uri_query, url, client_ip, client_location, bot_category, bot_name, is_bot, server_ip, username, user_agent, referer, host, port, time_taken, bytes_sent, bytes_received, substatus, win32_status, protocol。\n" +
+        "可用字段：timestamp, site, status, status_class, method, uri_stem, uri_query, url, client_ip, client_location, bot_category, bot_name, is_bot, is_threat, threat_category, threat_severity, server_ip, username, user_agent, referer, host, port, time_taken, bytes_sent, bytes_received, substatus, win32_status, protocol。\n" +
         "bot_category 取值：search（搜索引擎）、ai（AI 爬虫）、seo（SEO/采集）、monitor（可用性监控）、script（脚本/程序）、browser（普通浏览器）、other（其他）；is_bot 取值 true/false。\n" +
+        "非法/攻击请求识别：is_threat 取值 true/false（true=命中攻击特征）；threat_category 取值 sqli（SQL 注入）、xss（XSS 跨站）、traversal（目录穿越）、cmdinj（命令注入）、webshell（WebShell/敏感文件）、scanner（漏洞扫描探测）、badmethod（可疑 HTTP 方法）、badua（攻击/扫描工具 UA）；threat_severity 取值 high/medium/low。查非法请求用 {\"field\":\"is_threat\",\"op\":\"eq\",\"value\":\"true\"}，按类型筛选用 threat_category 配 eq/in。\n" +
         "可用运算符：eq, ne, contains, not_contains, starts_with, ends_with, regex, not_regex, in, not_in, gt, gte, lt, lte, exists, missing。in/not_in 使用 values 数组。\n" +
         "只输出 JSON，不要解释，不要 Markdown 代码块。";
 
@@ -263,7 +264,21 @@ public class AiService
         }
 
         sb.AppendLine();
-        sb.AppendLine($"【抽样日志】按时间倒序取最近 {samples.Count} 条（不是全量）。字段：时间 | 方法 | URL | 状态 | 耗时ms | 客户端IP | 归属地 | 类型 | 用户 | User-Agent | Referer");
+        if (agg.ThreatCount > 0)
+        {
+            sb.AppendLine($"【非法/攻击请求】共 {agg.ThreatCount} 条（占 {(agg.Total > 0 ? (agg.ThreatCount * 100.0 / agg.Total).ToString("F2") : "0")}%），按类型：");
+            foreach (var t in agg.ThreatCategories.Take(10))
+                sb.AppendLine($"  {ThreatLabel(t.Key)}：{t.Count} 条");
+            if (agg.TopThreatIps.Count > 0)
+            {
+                sb.AppendLine("攻击来源 IP Top：");
+                foreach (var ip in agg.TopThreatIps.Take(10))
+                    sb.AppendLine($"  {MaskIp(ip.Ip, mask)} | 命中 {ip.ThreatCount} 次 | 主要类型 {ThreatLabel(ip.ThreatCategory)} | {(ip.Location.Length > 0 ? ip.Location : "未知")} | 总请求 {ip.Count}");
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"【抽样日志】按时间倒序取最近 {samples.Count} 条（不是全量）。字段：时间 | 方法 | URL | 状态 | 耗时ms | 客户端IP | 归属地 | 类型 | 用户 | User-Agent | Referer | 威胁");
         foreach (var r in samples)
         {
             var url = MaskText(r.Url, mask);
@@ -271,11 +286,14 @@ public class AiService
             var referer = MaskText(r.Referer, mask);
             var loc = string.IsNullOrEmpty(r.ClientLocation) ? "未知" : r.ClientLocation;
             var bot = r.BotLabel + (r.BotName.Length > 0 && r.BotName != r.BotLabel ? "/" + r.BotName : "");
-            sb.AppendLine($"{r.Timestamp} | {r.Method} | {url} | {(r.Status?.ToString(CultureInfo.InvariantCulture) ?? "-")}{(r.SubStatus is > 0 ? "." + r.SubStatus : "")} | {r.TimeTakenMs?.ToString(CultureInfo.InvariantCulture) ?? "-"} | {MaskIp(r.ClientIp, mask)} | {loc} | {bot} | {MaskText(r.Username, mask)} | {ua} | {referer}");
+            var threat = r.IsThreat ? $"{r.ThreatLabel}({ThreatDetector.SeverityLabel(r.ThreatSeverity)})" : "-";
+            sb.AppendLine($"{r.Timestamp} | {r.Method} | {url} | {(r.Status?.ToString(CultureInfo.InvariantCulture) ?? "-")}{(r.SubStatus is > 0 ? "." + r.SubStatus : "")} | {r.TimeTakenMs?.ToString(CultureInfo.InvariantCulture) ?? "-"} | {MaskIp(r.ClientIp, mask)} | {loc} | {bot} | {MaskText(r.Username, mask)} | {ua} | {referer} | {threat}");
         }
         if (!agg.ScanComplete) warnings.Add("统计扫描未完成，数据可能不完整");
         return sb.ToString();
     }
+
+    private static string ThreatLabel(string category) => ThreatDetector.CategoryLabel(category);
 
     public static string MaskIp(string ip, bool mask)
     {
