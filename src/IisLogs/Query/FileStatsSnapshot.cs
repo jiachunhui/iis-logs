@@ -32,6 +32,7 @@ public sealed class FileStatsSnapshot
     public long BytesSent { get; set; }
     public long ThreatTotal { get; set; }
     public long[] ThreatStatus { get; set; } = new long[6];
+    public List<ThreatUrlSnapshot> ThreatSuccess { get; set; } = new();
     public long[] HourCount { get; set; } = new long[24];
     public long[] HourErrors { get; set; } = new long[24];
 
@@ -56,6 +57,14 @@ public sealed class TimelineSnapshot
     public long Count { get; set; }
     public long Errors { get; set; }
     public long Threat { get; set; }
+}
+
+public sealed class ThreatUrlSnapshot
+{
+    public string Url { get; set; } = "";
+    public long Count { get; set; }
+    public int Status { get; set; }
+    public string Category { get; set; } = "";
 }
 
 public sealed class IpAggSnapshot

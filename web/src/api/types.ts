@@ -106,6 +106,7 @@ export interface AggregateResult {
   threatCount: number
   threatCategories: CountItem[]
   topThreatIps: IpStat[]
+  threatSuccessUrls: ThreatUrlStat[]
   threat2xx: number
   threat3xx: number
   threat4xx: number
@@ -161,6 +162,23 @@ export interface IpStat {
   threatCategory?: string
   threatLabel?: string
   lastTime: string
+}
+
+export interface ThreatUrlStat {
+  url: string
+  count: number
+  status: number
+  category: string
+  label: string
+}
+
+export interface BotVerifyResult {
+  ip: string
+  hostname: string
+  hasPtr: boolean
+  verified: boolean
+  spoofed: boolean
+  reason: string
 }
 
 export interface BotStat {

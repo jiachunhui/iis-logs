@@ -257,7 +257,53 @@ const threatCategories = computed(() => agg.value?.threatCategories || [])
 const threatTotal = computed(() => agg.value?.threatCount || 0)
 const threatPanelOpen = ref(false)
 const topThreatIps = computed(() => agg.value?.topThreatIps || [])
-function openThreatPanel() { threatPanelOpen.value = true }
+const threatSuccessUrls = computed(() => agg.value?.threatSuccessUrls || [])
+const scannerCountOn = ref(true)
+const scanning = ref(false)
+// 一键降噪：关闭「扫描探测计入非法请求总数」（保留忽略清单等其它 threat 配置）
+async function setScannerCount(on: boolean) {
+  scanning.value = true
+  try {
+    const s = await api.settings()
+    const t = s.threat || { enable: true, countScanner: true, ignorePaths: [], ignoreIps: [], ignoreSites: [] }
+    await api.saveSettings({ threat: { ...t, countScanner: on } })
+    scannerCountOn.value = on
+    message.success(on ? '已恢复：扫描探测计入非法请求' : '已降噪：扫描探测不再计入非法请求（仍可点「全部」或按 threat_category=scanner 单查）')
+    await runSummaryOnly()
+  } catch (e: any) { message.error(e instanceof ApiError ? e.message : '操作失败') }
+  finally { scanning.value = false }
+}
+function viewThreatUrl(u: string) {
+  threatPanelOpen.value = false
+  q.filter.conditions = q.filter.conditions.filter(c => FieldCatalogNormalize(c.field) !== 'url')
+  q.filter.conditions.push({ field: 'url', op: 'contains', value: u.length > 60 ? u.slice(0, 60) : u })
+  runQuery()
+}
+async function openThreatPanel() {
+  threatPanelOpen.value = true
+  try { const s = await api.settings(); scannerCountOn.value = s.threat?.countScanner ?? true } catch { /* ignore */ }
+}
+async function runSummaryOnly() {
+  try {
+    const a = await api.summary(q.buildQuery({ limit: 1, cursor: undefined }))
+    agg.value = a
+  } catch { /* ignore */ }
+}
+// 爬虫真伪 PTR 反查
+const botVerify = ref<Record<string, any>>({})
+const verifyingBots = ref(false)
+async function verifyBots() {
+  const list = (agg.value?.topIps || []).filter(i => (i.botCategory === 'search' || i.botCategory === 'ai') && i.ip).slice(0, 30)
+  if (!list.length) { message.info('当前结果没有搜索引擎/AI 爬虫 IP 可校验'); return }
+  verifyingBots.value = true
+  try {
+    const res = await api.botsVerify(list.map(i => ({ ip: i.ip, name: i.botName || i.botLabel })))
+    const map: Record<string, any> = {}
+    for (const r of res.results) map[r.ip] = r
+    botVerify.value = map
+  } catch (e: any) { message.error(e instanceof ApiError ? e.message : '反查失败') }
+  finally { verifyingBots.value = false }
+}
 function viewThreatCategory(cat: string) { threatPanelOpen.value = false; filterByThreatCategory(cat) }
 function viewThreatIp(ip: string) { threatPanelOpen.value = false; filterByIp(ip) }
 // 在「非法请求」基础上再按返回结果下钻（200/2xx = 大概率被后端处理，重点看）
@@ -881,6 +927,7 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
         <div class="row wrap" style="gap: 8px; margin-bottom: 10px">
           <NInput v-model:value="ipFilter" placeholder="过滤 IP / 归属地 / 爬虫名称 / UA" clearable style="width: 280px" />
           <NSelect v-model:value="ipCategory" :options="botCategoryOptions" style="width: 150px" />
+          <NButton size="small" secondary :loading="verifyingBots" @click="verifyBots">校验爬虫真伪(PTR反查)</NButton>
           <span class="muted small">统计当前查询条件下的 Top 100 IP；点击行可在日志中查看该 IP 的全部请求</span>
         </div>
         <div v-if="!filteredIps.length" class="empty">没有匹配的 IP 数据</div>
@@ -889,7 +936,7 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
             <thead>
               <tr>
                 <th>IP</th><th>归属地</th><th>类型</th><th>名称</th><th style="text-align:right">请求数</th>
-                <th style="text-align:right">错误</th><th>示例 UA</th><th></th>
+                <th style="text-align:right">错误</th><th>示例 UA</th><th>反查</th><th></th>
               </tr>
             </thead>
             <tbody>
@@ -901,6 +948,12 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
                 <td class="mono" style="text-align:right">{{ fmtNum(x.count) }}</td>
                 <td class="mono" style="text-align:right" :class="{ 'text-red': x.errors > 0 }">{{ x.errors ? fmtNum(x.errors) : '-' }}</td>
                 <td :title="x.userAgent + ' · 最近访问 ' + x.lastTime"><div class="ellipsis small" style="max-width: 140px">{{ x.userAgent || '-' }}</div></td>
+                <td>
+                  <span v-if="botVerify[x.ip]" class="ptr-badge" :class="botVerify[x.ip].verified ? 'ptr-ok' : (botVerify[x.ip].spoofed ? 'ptr-bad' : 'ptr-na')" :title="botVerify[x.ip].reason + (botVerify[x.ip].hostname ? ' · ' + botVerify[x.ip].hostname : '')">
+                    {{ botVerify[x.ip].verified ? '✓ 真实' : (botVerify[x.ip].spoofed ? '⚠ 疑似伪造' : (botVerify[x.ip].hasPtr ? '未知来源' : '无PTR')) }}
+                  </span>
+                  <span v-else class="muted small">{{ (x.botCategory === 'search' || x.botCategory === 'ai') ? '—' : '' }}</span>
+                </td>
                 <td><button class="chip" @click="viewIpLogs(x.ip)">查看日志</button></td>
               </tr>
             </tbody>
@@ -964,9 +1017,31 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
       <div class="threat-summary">
         当前查询条件下共识别到 <strong class="text-red">{{ fmtNum(threatTotal) }}</strong> 条非法 / 攻击请求
         <span class="muted">（占 {{ agg?.total ? ((threatTotal / agg.total) * 100).toFixed(2) : 0 }}%，扫描 {{ fmtNum(agg?.scannedLines || 0) }} 行）</span>
+        <span class="spacer"></span>
+        <label class="check-label"><input type="checkbox" :checked="scannerCountOn" :disabled="scanning" @change="setScannerCount(($event.target as HTMLInputElement).checked)" /> 扫描探测计入总数</label>
       </div>
       <div v-if="!threatTotal" class="empty">未发现命中攻击特征的请求</div>
       <template v-else>
+        <!-- 高危区：返回 2xx 的非法请求（疑似已得手 / 真实暴露） -->
+        <div v-if="threatSuccessUrls.length" class="danger-zone">
+          <div class="dz-head">🔴 高危 · 返回 2xx 的非法请求（后端已处理 / 文件真实暴露，优先处理）
+            <button class="link-btn" :disabled="scanning" @click="setScannerCount(false)">扫描太吵？只留这类 →</button>
+          </div>
+          <table class="ip-table">
+            <thead><tr><th>URL</th><th style="text-align:right">次数</th><th style="text-align:right">状态</th><th>类型</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="u in threatSuccessUrls.slice(0, 12)" :key="u.url">
+                <td class="mono" style="max-width: 360px"><div class="ellipsis" :title="u.url">{{ u.url }}</div></td>
+                <td class="mono" style="text-align:right">{{ fmtNum(u.count) }}</td>
+                <td class="mono text-red" style="text-align:right">{{ u.status }}</td>
+                <td><span class="threat-badge">{{ u.label }}</span></td>
+                <td><button class="chip" @click="viewThreatUrl(u.url)">查看</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="dz-tip">若某条是你自己的正常路径被误判，可在 设置 → 非法请求识别 → 忽略路径 加入；若是 <code>.env</code> / <code>.git</code> 返回 200，说明配置/源码已公网可读，请立即在服务器屏蔽并轮换密钥。</div>
+        </div>
+
         <div class="panel-title" style="margin: 14px 0 8px">按返回结果排查（点击即在「非法请求」基础上过滤）</div>
         <div class="row wrap" style="gap: 8px">
           <button
@@ -1199,6 +1274,16 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
 .sev-tag.sev-medium { background: #fef3c7; color: #b45309; }
 .sev-tag.sev-low { background: #eef2f7; color: #64748b; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.danger-zone { border: 1px solid #fecaca; background: #fff5f5; border-radius: 10px; padding: 10px 12px; margin: 4px 0 6px; }
+.dz-head { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: #b91c1c; margin-bottom: 8px; }
+.dz-head .link-btn { margin-left: auto; font-weight: 500; }
+.danger-zone .ip-table { background: #fff; border-radius: 8px; overflow: hidden; }
+.dz-tip { font-size: 11.5px; color: #7c5555; margin-top: 8px; line-height: 1.5; }
+.dz-tip code { background: #fde8e8; color: #b91c1c; padding: 0 4px; border-radius: 4px; }
+.ptr-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; white-space: nowrap; }
+.ptr-ok { background: #dcfce7; color: #15803d; }
+.ptr-bad { background: #fee2e2; color: #b91c1c; }
+.ptr-na { background: #f1f3f7; color: #64748b; }
 .ts-item {
   display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
   border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; background: #fff; font-size: 12.5px;

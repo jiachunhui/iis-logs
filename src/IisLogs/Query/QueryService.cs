@@ -175,6 +175,7 @@ public sealed class AggregateResult
     public long ThreatCount { get; set; }
     public List<CountItem> ThreatCategories { get; set; } = new();
     public List<IpStat> TopThreatIps { get; set; } = new();
+    public List<ThreatUrlStat> ThreatSuccessUrls { get; set; } = new();
     public long Threat2xx { get; set; }
     public long Threat3xx { get; set; }
     public long Threat4xx { get; set; }
@@ -234,6 +235,15 @@ public sealed class IpStat
     public string ThreatCategory { get; set; } = "";
     public string ThreatLabel { get; set; } = "";
     public string LastTime { get; set; } = "";
+}
+
+public sealed class ThreatUrlStat
+{
+    public string Url { get; set; } = "";
+    public long Count { get; set; }
+    public int Status { get; set; }
+    public string Category { get; set; } = "";
+    public string Label { get; set; } = "";
 }
 
 public sealed class BotStat
@@ -946,6 +956,9 @@ public sealed class AggregateAccumulator
     private readonly long[] _threatStatus = new long[6];
     private readonly Dictionary<string, long> _threatCats = new(StringComparer.Ordinal);
     private readonly Dictionary<long, long> _threatTimeline = new();
+    // 返回 2xx 的非法请求 URL（= 疑似真被后端处理/已得手或真暴露），限量防爆
+    private readonly Dictionary<string, (long Count, int Status, string Category)> _threatSuccess = new(StringComparer.Ordinal);
+    private const int MaxThreatSuccess = 4000;
     private readonly Dictionary<int, long> _times = new();
     private readonly Dictionary<string, long> _urls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _ips = new(StringComparer.Ordinal);
@@ -1069,6 +1082,14 @@ public sealed class AggregateAccumulator
             Increment(_threatCats, threat.Category);
             var sc = e.Status.HasValue ? Math.Clamp(e.Status.Value / 100, 0, 5) : 0;
             _threatStatus[sc]++;
+            if (sc == 2 && e.Status >= 200 && e.Status < 300)
+            {
+                var u = e.Url; if (u.Length > 120) u = u[..120];
+                if (_threatSuccess.TryGetValue(u, out var suc))
+                    _threatSuccess[u] = (suc.Count + 1, suc.Status, suc.Category);
+                else if (_threatSuccess.Count < MaxThreatSuccess)
+                    _threatSuccess[u] = (1, e.Status.Value, threat.Category);
+            }
         }
 
         if (!string.IsNullOrEmpty(e.UriStem)) Increment(_urls, e.UriStem);
@@ -1177,6 +1198,7 @@ public sealed class AggregateAccumulator
         TSum = _tSum, TCount = _tCount, TMin = _tMin, TMax = _tMax, BytesSent = _bytesSent,
         ThreatTotal = _threatTotal,
         ThreatStatus = (long[])_threatStatus.Clone(),
+        ThreatSuccess = _threatSuccess.Select(kv => new ThreatUrlSnapshot { Url = kv.Key, Count = kv.Value.Count, Status = kv.Value.Status, Category = kv.Value.Category }).ToList(),
         ThreatCats = new Dictionary<string, long>(_threatCats, StringComparer.Ordinal),
         HourCount = (long[])_hourCount.Clone(), HourErrors = (long[])_hourErrors.Clone(),
         Times = new Dictionary<int, long>(_times),
@@ -1223,6 +1245,7 @@ public sealed class AggregateAccumulator
         };
         foreach (var kv in s.ThreatCats) acc._threatCats[kv.Key] = kv.Value;
         if (s.ThreatStatus is { Length: 6 }) Array.Copy(s.ThreatStatus, acc._threatStatus, 6);
+        foreach (var tu in s.ThreatSuccess) if (acc._threatSuccess.Count < MaxThreatSuccess) acc._threatSuccess[tu.Url] = (tu.Count, tu.Status, tu.Category);
         foreach (var kv in s.Times) acc._times[kv.Key] = kv.Value;
         foreach (var kv in s.Urls) acc._urls[kv.Key] = kv.Value;
         foreach (var kv in s.Ips) acc._ips[kv.Key] = kv.Value;
@@ -1282,6 +1305,11 @@ public sealed class AggregateAccumulator
         _bytesSent += other._bytesSent;
         _threatTotal += other._threatTotal;
         for (int i = 0; i < 6; i++) _threatStatus[i] += other._threatStatus[i];
+        foreach (var kv in other._threatSuccess)
+        {
+            if (_threatSuccess.TryGetValue(kv.Key, out var tcur)) _threatSuccess[kv.Key] = (tcur.Count + kv.Value.Count, tcur.Status, tcur.Category);
+            else if (_threatSuccess.Count < MaxThreatSuccess) _threatSuccess[kv.Key] = kv.Value;
+        }
         foreach (var kv in other._threatCats) { _threatCats.TryGetValue(kv.Key, out var v); _threatCats[kv.Key] = v + kv.Value; }
         foreach (var kv in other._threatTimeline) { _threatTimeline.TryGetValue(kv.Key, out var v); _threatTimeline[kv.Key] = v + kv.Value; }
         if (other._tCount > 0)
@@ -1478,6 +1506,13 @@ public sealed class AggregateAccumulator
             Warnings = warnings.ToList(),
         };
         res.OtherRequests = Math.Max(0, res.BotRequests);
+
+        // 高危：返回 2xx 的非法请求 URL（疑似已得手 / 真实暴露的文件）
+        res.ThreatSuccessUrls = _threatSuccess
+            .OrderByDescending(kv => kv.Value.Count)
+            .Take(30)
+            .Select(kv => new ThreatUrlStat { Url = kv.Key, Count = kv.Value.Count, Status = kv.Value.Status, Category = kv.Value.Category, Label = ThreatDetector.CategoryLabel(kv.Value.Category) })
+            .ToList();
 
         // 非法请求发起 IP：按命中威胁数排序
         res.TopThreatIps = _ipAgg

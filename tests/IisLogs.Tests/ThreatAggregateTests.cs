@@ -55,6 +55,9 @@ public class ThreatAggregateTests : IDisposable
         Assert.Equal(2, agg.Threat2xx);
         Assert.Equal(1, agg.Threat4xx);
         Assert.Equal(0, agg.Threat5xx);
+        // 2xx 的注入/跨站进高危 URL 列表；404 的穿越不进
+        Assert.Contains(agg.ThreatSuccessUrls, u => u.Status == 200 && u.Category == "sqli");
+        Assert.DoesNotContain(agg.ThreatSuccessUrls, u => u.Category == "traversal");
     }
 
     [Fact]
@@ -89,5 +92,6 @@ public class ThreatAggregateTests : IDisposable
         Assert.Contains(res.ThreatCategories, c => c.Key == "xss");
         Assert.Equal(2, res.TopThreatIps.First(x => x.Ip == "2.2.2.2").ThreatCount);
         Assert.Contains(res.Timeline, t => t.Threat == 2);
+        Assert.Equal(2, res.ThreatSuccessUrls.Count); // 2xx 注入+跨站经快照往返保留
     }
 }

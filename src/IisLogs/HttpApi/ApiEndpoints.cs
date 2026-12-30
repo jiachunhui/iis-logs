@@ -254,6 +254,20 @@ public static class ApiEndpoints
             status = state.Geo.Status,
         }, Json));
 
+        api.MapPost("/api/bots/verify", async (HttpContext ctx, AppState state) =>
+        {
+            var req = await ReadJson<BotVerifyRequest>(ctx);
+            var items = (req.Items ?? new()).Where(i => !string.IsNullOrWhiteSpace(i.Ip)).Take(100).ToList();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            var results = await Task.WhenAll(items.Select(async i =>
+            {
+                try { return await IisLogs.Geo.BotVerifier.VerifyAsync(i.Ip!.Trim(), i.Name ?? "", cts.Token); }
+                catch { return new IisLogs.Geo.BotVerifyResult(i.Ip ?? "", "", false, false, false, "校验失败"); }
+            }));
+            return Results.Json(new { results }, Json);
+        });
+
         api.MapPost("/api/query", async (HttpContext ctx, AppState state) =>
         {
             var req = await ReadJson<QueryRequest>(ctx);
@@ -495,6 +509,17 @@ public static class ApiEndpoints
     public sealed class AiFilterRequest
     {
         public string? Question { get; set; }
+    }
+
+    public sealed class BotVerifyRequest
+    {
+        public List<BotVerifyItem>? Items { get; set; }
+    }
+
+    public sealed class BotVerifyItem
+    {
+        public string? Ip { get; set; }
+        public string? Name { get; set; }
     }
 
     public static async Task<T> ReadJson<T>(HttpContext ctx) where T : new()

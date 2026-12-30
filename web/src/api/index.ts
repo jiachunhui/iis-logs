@@ -47,6 +47,8 @@ export const api = {
 
   fields: () => request<{ fields: FieldDef[] }>('GET', '/api/fields'),
   lookupIp: (ip: string) => request<import('./types').IpGeoInfo>('GET', `/api/ip/lookup?ip=${encodeURIComponent(ip)}`),
+  botsVerify: (items: { ip: string; name: string }[]) =>
+    request<{ results: import('./types').BotVerifyResult[] }>('POST', '/api/bots/verify', { items }),
   geoStatus: () => request<{ available: boolean; status: string }>('GET', '/api/geo/status'),
   query: (q: QueryRequest, signal?: AbortSignal) => request<QueryResponse>('POST', '/api/query', q, signal),
   summary: (q: QueryRequest, signal?: AbortSignal) => request<AggregateResult>('POST', '/api/query/summary', q, signal),

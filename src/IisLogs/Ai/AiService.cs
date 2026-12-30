@@ -270,6 +270,12 @@ public class AiService
             foreach (var t in agg.ThreatCategories.Take(10))
                 sb.AppendLine($"  {ThreatLabel(t.Key)}：{t.Count} 条");
             sb.AppendLine($"  返回结果分布：2xx={agg.Threat2xx}（可能已被后端处理，重点排查）、3xx={agg.Threat3xx}、4xx={agg.Threat4xx}（多为被拦截/不存在）、5xx={agg.Threat5xx}、其它={agg.ThreatOther}");
+            if (agg.ThreatSuccessUrls.Count > 0)
+            {
+                sb.AppendLine("  ⚠ 返回 2xx 的非法请求（疑似已得手/真实暴露，最高优先）：");
+                foreach (var u in agg.ThreatSuccessUrls.Take(8))
+                    sb.AppendLine($"    {u.Status} {u.Category} ×{u.Count}  {Truncate(MaskText(u.Url, mask), 120)}");
+            }
             if (agg.TopThreatIps.Count > 0)
             {
                 sb.AppendLine("攻击来源 IP Top：");
