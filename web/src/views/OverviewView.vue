@@ -189,6 +189,14 @@ function toLogsForThreatIp(ip: string) {
   q.addCondition({ field: 'client_ip', op: 'eq', value: ip })
   router.push('/logs')
 }
+function toLogsForThreatStatus(sc: string) {
+  q.setRange(range.value === 'today' ? 'today' : range.value === '7d' ? '7d' : '30d')
+  q.clearFilter()
+  q.site = 'all'
+  q.addCondition({ field: 'is_threat', op: 'eq', value: 'true' })
+  q.addCondition({ field: 'status_class', op: 'eq', value: sc })
+  router.push('/logs')
+}
 
 onMounted(() => {
   window.addEventListener('resize', onResize)
@@ -266,6 +274,13 @@ onBeforeUnmount(() => {
         <div class="panel-head">
           <span class="panel-title">⚠ 安全分析 · 非法请求</span>
           <button class="chip chip-threat" @click="toLogs('threat')">查看全部非法请求明细 →</button>
+        </div>
+        <div class="threat-dist">
+          <span class="muted small">按结果：</span>
+          <button class="dist-btn dist-danger" title="请求被后端正常处理，最可能真正命中，重点排查" @click="toLogsForThreatStatus('2xx')">2xx {{ fmtNumber(agg.threat2xx || 0) }}</button>
+          <button class="dist-btn dist-danger" title="payload 进入代码并报错" @click="toLogsForThreatStatus('5xx')">5xx {{ fmtNumber(agg.threat5xx || 0) }}</button>
+          <button class="dist-btn dist-warn" title="被重定向，多未真正执行" @click="toLogsForThreatStatus('3xx')">3xx {{ fmtNumber(agg.threat3xx || 0) }}</button>
+          <button class="dist-btn dist-ok" title="多为被拦截 / 路径不存在，通常已挡下" @click="toLogsForThreatStatus('4xx')">4xx {{ fmtNumber(agg.threat4xx || 0) }}</button>
         </div>
         <div class="grid-2">
           <div class="list-body" style="padding: 6px 0">
@@ -544,6 +559,12 @@ onBeforeUnmount(() => {
 .security-panel .panel-head { background: #fef7f7; }
 .threat-card { border-color: #fde0e0; }
 .security-sub { font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 16px 8px; }
+.threat-dist { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: #fffafa; }
+.dist-btn { border: 1px solid var(--border); border-radius: 7px; background: #fff; padding: 3px 10px; font-size: 12.5px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.dist-btn:hover { box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+.dist-danger { border-color: #fecaca; color: #b91c1c; }
+.dist-warn { border-color: #fde68a; color: #b45309; }
+.dist-ok { border-color: #d1fae5; color: #15803d; }
 @media (max-width: 1100px) {
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
 }

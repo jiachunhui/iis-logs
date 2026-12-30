@@ -175,6 +175,11 @@ public sealed class AggregateResult
     public long ThreatCount { get; set; }
     public List<CountItem> ThreatCategories { get; set; } = new();
     public List<IpStat> TopThreatIps { get; set; } = new();
+    public long Threat2xx { get; set; }
+    public long Threat3xx { get; set; }
+    public long Threat4xx { get; set; }
+    public long Threat5xx { get; set; }
+    public long ThreatOther { get; set; }
     public List<CountItem> StatusCounts { get; set; } = new();
     public List<TimelinePoint> Timeline { get; set; } = new();
     public string DataMinTime { get; set; } = "";
@@ -937,6 +942,8 @@ public sealed class AggregateAccumulator
     private long _tSum, _tCount, _tMin = long.MaxValue, _tMax = long.MinValue;
     private long _bytesSent;
     private long _threatTotal;
+    // 非法请求按状态分类计数：索引 2/3/4/5 = 2xx/3xx/4xx/5xx，0 = 其它/无状态
+    private readonly long[] _threatStatus = new long[6];
     private readonly Dictionary<string, long> _threatCats = new(StringComparer.Ordinal);
     private readonly Dictionary<long, long> _threatTimeline = new();
     private readonly Dictionary<int, long> _times = new();
@@ -1060,6 +1067,8 @@ public sealed class AggregateAccumulator
         {
             _threatTotal++;
             Increment(_threatCats, threat.Category);
+            var sc = e.Status.HasValue ? Math.Clamp(e.Status.Value / 100, 0, 5) : 0;
+            _threatStatus[sc]++;
         }
 
         if (!string.IsNullOrEmpty(e.UriStem)) Increment(_urls, e.UriStem);
@@ -1167,6 +1176,7 @@ public sealed class AggregateAccumulator
         Total = _total, S2 = _s2, S3 = _s3, S4 = _s4, S5 = _s5, SO = _so,
         TSum = _tSum, TCount = _tCount, TMin = _tMin, TMax = _tMax, BytesSent = _bytesSent,
         ThreatTotal = _threatTotal,
+        ThreatStatus = (long[])_threatStatus.Clone(),
         ThreatCats = new Dictionary<string, long>(_threatCats, StringComparer.Ordinal),
         HourCount = (long[])_hourCount.Clone(), HourErrors = (long[])_hourErrors.Clone(),
         Times = new Dictionary<int, long>(_times),
@@ -1212,6 +1222,7 @@ public sealed class AggregateAccumulator
             _threatTotal = s.ThreatTotal,
         };
         foreach (var kv in s.ThreatCats) acc._threatCats[kv.Key] = kv.Value;
+        if (s.ThreatStatus is { Length: 6 }) Array.Copy(s.ThreatStatus, acc._threatStatus, 6);
         foreach (var kv in s.Times) acc._times[kv.Key] = kv.Value;
         foreach (var kv in s.Urls) acc._urls[kv.Key] = kv.Value;
         foreach (var kv in s.Ips) acc._ips[kv.Key] = kv.Value;
@@ -1270,6 +1281,7 @@ public sealed class AggregateAccumulator
         _tSum += other._tSum; _tCount += other._tCount;
         _bytesSent += other._bytesSent;
         _threatTotal += other._threatTotal;
+        for (int i = 0; i < 6; i++) _threatStatus[i] += other._threatStatus[i];
         foreach (var kv in other._threatCats) { _threatCats.TryGetValue(kv.Key, out var v); _threatCats[kv.Key] = v + kv.Value; }
         foreach (var kv in other._threatTimeline) { _threatTimeline.TryGetValue(kv.Key, out var v); _threatTimeline[kv.Key] = v + kv.Value; }
         if (other._tCount > 0)
@@ -1456,6 +1468,11 @@ public sealed class AggregateAccumulator
                 })
                 .ToList(),
             ThreatCount = _threatTotal,
+            Threat2xx = _threatStatus[2],
+            Threat3xx = _threatStatus[3],
+            Threat4xx = _threatStatus[4],
+            Threat5xx = _threatStatus[5],
+            ThreatOther = _threatStatus[0] + _threatStatus[1],
             ThreatCategories = _threatCats.OrderByDescending(kv => kv.Value)
                 .Select(kv => new CountItem { Key = kv.Key, Count = kv.Value }).ToList(),
             Warnings = warnings.ToList(),

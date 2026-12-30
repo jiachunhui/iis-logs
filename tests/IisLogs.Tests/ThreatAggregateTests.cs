@@ -50,6 +50,10 @@ public class ThreatAggregateTests : IDisposable
         var attacker = agg.TopThreatIps.First(x => x.Ip == "2.2.2.2");
         Assert.Equal(2, attacker.ThreatCount);
         Assert.Contains(agg.Timeline, t => t.Threat > 0);
+        // sqli(200)+xss(200) 归 2xx，traversal(404) 归 4xx
+        Assert.Equal(2, agg.Threat2xx);
+        Assert.Equal(1, agg.Threat4xx);
+        Assert.Equal(0, agg.Threat5xx);
     }
 
     [Fact]

@@ -30,6 +30,7 @@ public sealed class FileStatsSnapshot
     public long TMax { get; set; } = long.MinValue;
     public long BytesSent { get; set; }
     public long ThreatTotal { get; set; }
+    public long[] ThreatStatus { get; set; } = new long[6];
     public long[] HourCount { get; set; } = new long[24];
     public long[] HourErrors { get; set; } = new long[24];
 

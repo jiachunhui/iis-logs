@@ -269,6 +269,7 @@ public class AiService
             sb.AppendLine($"【非法/攻击请求】共 {agg.ThreatCount} 条（占 {(agg.Total > 0 ? (agg.ThreatCount * 100.0 / agg.Total).ToString("F2") : "0")}%），按类型：");
             foreach (var t in agg.ThreatCategories.Take(10))
                 sb.AppendLine($"  {ThreatLabel(t.Key)}：{t.Count} 条");
+            sb.AppendLine($"  返回结果分布：2xx={agg.Threat2xx}（可能已被后端处理，重点排查）、3xx={agg.Threat3xx}、4xx={agg.Threat4xx}（多为被拦截/不存在）、5xx={agg.Threat5xx}、其它={agg.ThreatOther}");
             if (agg.TopThreatIps.Count > 0)
             {
                 sb.AppendLine("攻击来源 IP Top：");

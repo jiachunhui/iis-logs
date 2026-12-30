@@ -106,6 +106,11 @@ export interface AggregateResult {
   threatCount: number
   threatCategories: CountItem[]
   topThreatIps: IpStat[]
+  threat2xx: number
+  threat3xx: number
+  threat4xx: number
+  threat5xx: number
+  threatOther: number
   statusCounts: CountItem[]
   timeline: TimelinePoint[]
   dataMinTime?: string

@@ -260,6 +260,27 @@ const topThreatIps = computed(() => agg.value?.topThreatIps || [])
 function openThreatPanel() { threatPanelOpen.value = true }
 function viewThreatCategory(cat: string) { threatPanelOpen.value = false; filterByThreatCategory(cat) }
 function viewThreatIp(ip: string) { threatPanelOpen.value = false; filterByIp(ip) }
+// 在「非法请求」基础上再按返回结果下钻（200/2xx = 大概率被后端处理，重点看）
+function viewThreatStatus(sc: string) {
+  threatPanelOpen.value = false
+  q.filter.conditions = q.filter.conditions.filter(c => {
+    const f = FieldCatalogNormalize(c.field)
+    return f !== 'is_threat' && f !== 'status_class'
+  })
+  q.filter.conditions.push({ field: 'is_threat', op: 'eq', value: 'true' })
+  q.filter.conditions.push({ field: 'status_class', op: 'eq', value: sc })
+  runQuery()
+}
+const threatStatusItems = computed(() => {
+  const a = agg.value
+  if (!a) return []
+  return [
+    { key: '2xx', label: '2xx 成功', count: a.threat2xx || 0, hint: '请求被后端正常处理，最可能是真正命中的攻击，重点排查', tone: 'danger' },
+    { key: '5xx', label: '5xx 报错', count: a.threat5xx || 0, hint: 'payload 进入代码并报错，可能触发了异常/注入', tone: 'danger' },
+    { key: '3xx', label: '3xx 跳转', count: a.threat3xx || 0, hint: '被重定向（登录/跳转），多未真正执行', tone: 'warn' },
+    { key: '4xx', label: '4xx 拒绝', count: a.threat4xx || 0, hint: '多为被拦截 / 路径不存在（403/404），通常已挡下', tone: 'ok' },
+  ]
+})
 
 // 保存过滤器
 const saveModal = ref(false)
@@ -946,7 +967,19 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
       </div>
       <div v-if="!threatTotal" class="empty">未发现命中攻击特征的请求</div>
       <template v-else>
-        <div class="grid-2" style="margin-top: 12px">
+        <div class="panel-title" style="margin: 14px 0 8px">按返回结果排查（点击即在「非法请求」基础上过滤）</div>
+        <div class="row wrap" style="gap: 8px">
+          <button
+            v-for="s in threatStatusItems" :key="s.key" class="ts-item" :class="'ts-' + s.tone"
+            :title="s.hint" @click="viewThreatStatus(s.key)"
+          >
+            <span class="ts-label">{{ s.label }}</span>
+            <span class="ts-count">{{ fmtNum(s.count) }}</span>
+            <span class="ts-go">查看 →</span>
+          </button>
+        </div>
+
+        <div class="grid-2" style="margin-top: 14px">
           <div>
             <div class="panel-title" style="margin-bottom: 8px">攻击类型分布</div>
             <table class="ip-table">
@@ -1166,6 +1199,20 @@ function fmtNum(n?: number) { return n == null ? '-' : n.toLocaleString('zh-CN')
 .sev-tag.sev-medium { background: #fef3c7; color: #b45309; }
 .sev-tag.sev-low { background: #eef2f7; color: #64748b; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.ts-item {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; background: #fff; font-size: 12.5px;
+}
+.ts-item:hover { box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+.ts-label { font-weight: 600; }
+.ts-count { font-variant-numeric: tabular-nums; font-weight: 700; }
+.ts-go { color: var(--muted); font-size: 11.5px; }
+.ts-item.ts-danger { border-color: #fecaca; background: #fff7f7; }
+.ts-item.ts-danger .ts-count { color: #dc2626; }
+.ts-item.ts-warn { border-color: #fde68a; background: #fffdf5; }
+.ts-item.ts-warn .ts-count { color: #d97706; }
+.ts-item.ts-ok { border-color: #d1fae5; background: #f6fffa; }
+.ts-item.ts-ok .ts-count { color: #15803d; }
 @media (max-width: 1100px) {
   .col-site { display: none !important; }
 }
