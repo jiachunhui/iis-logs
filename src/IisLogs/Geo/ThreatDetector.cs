@@ -46,7 +46,8 @@ public static class ThreatDetector
             "pg_sleep(", "@@version", "table_name from", "column_name from", "0x28", "0x756e696f6e",
             // 布尔同语式统一带前导空格，避免 "for 1=1"/"monitor 1=1" 这类正常文本误报
             " or 1=1", " or 1 = 1", " and 1=1", " or 0=0", " or true--", " or '1'='1", " having 1=1", "admin'--",
-            " or 2>1", " and 2>1", "' or ", "\" or ", "' and ", "1'='1", "%27%20or%20", "%27%20and%20",
+            // 不放入 ' or / " or / ' and 这类裸词组合——正常搜索 "词A" OR "词B"、don't or ... 会误报；只保留带比较/同语式的强特征
+            " or 2>1", " and 2>1", "1'='1", "'='1", "%27%20or%20%27", "%27%20and%20%27",
         }),
         (Xss, "XSS 注入特征", new[]
         {
@@ -75,6 +76,9 @@ public static class ThreatDetector
             "/.git/", "/.svn/", "/.ds_store", "/.bash_history", "/id_rsa", "/.htaccess", "access.log.bak",
             "database.mdb", "/data.mdb", "/db.mdb", ".sql.gz", "backup.zip", "backup.sql", "/www.zip", "/web.zip",
             "/shell.php", "/sql.php", "/mm.php", "/maloy.php", "/lawok.php",
+            // 内存马 / 一句话（蚁剑、冰蝎常把执行代码塞进 URL）
+            "httpcontext.current", "shared sub new", "eval(request", "execute(request", "wscript.shell",
+            "server.createobject(\"wscript", "cmdstring", "process.start", "web.config?=", "#if+then",
         }),
         (Scanner, "漏洞扫描 / 探测路径", new[]
         {
@@ -95,11 +99,12 @@ public static class ThreatDetector
     // 需要正则的组合特征
     private static readonly (string Cat, string Reason, Regex Rx)[] RegexRules =
     {
-        // 需有引号上下文或数字同语式才判注入；单独的 or/and/true/false 单词不算（避免正常搜索词误报）
-        (SqlI, "SQL 布尔/报错注入", new Regex(@"('|%27)\s*(or|and)\s|\b(or|and)\b\s+['""]?\d+['""]?\s*(=|<>|>=|<=|>|<)\s*['""]?\d|'\s*(or|and)\s*'", Rx)),
+        // 只认「or/and + 数字比较同语式」(or 1=1 / 'or '1'='1')；裸 or/and 或 "词" OR "词" 不算，避免正常搜索误报
+        (SqlI, "SQL 布尔/报错注入", new Regex("\\b(or|and)\\b[\\s\"']+\\d+[\\s\"']*(=|<>|>=|<=|>|<)[\\s\"']*\\d", Rx)),
         (SqlI, "SQL 注释/堆叠", new Regex(@"(\-\-|/\*!|;)\s*(drop|delete|insert|update|select|union)\b|\bunion\b[\s/+]*\bselect\b|/\*\w+\*/", Rx)),
         (Xss, "XSS 标签/事件", new Regex(@"<\s*(script|img|svg|iframe|a|body|input|object|details|marquee)\b|%3cscript|&#x?0*3c", Rx)),
-        (CmdI, "命令拼接/管道", new Regex(@"[;|&`]?\s*(cat|ls|rm|wget|curl|nc|bash|sh|whoami)\s+[;&|`]|%3b|%7c", Rx)),
+        // 分隔符只认 ; | 反引号（不含 &，否则 ?a=1&id=5 会误判）；后跟明确命令词才算
+        (CmdI, "命令拼接/管道", new Regex("[;|`]\\s*(cat|ls|wget|curl|nc|bash|sh|whoami|chmod|passwd|uname)\\b", Rx)),
         // 只认上级目录真实出现或超长编码绕过；不再把单纯 %25xx 双编码当穿越
         (Traversal, "多重/异常编码穿越", new Regex(@"\.\./\.\.|\.\.%2f|%c0%af|%e0%80%af|%2e%2e%2f", Rx)),
     };

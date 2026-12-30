@@ -116,6 +116,7 @@ public class ThreatDetectorTests
     [InlineData("/tools/whois", "")]           // 站点自有 whois 工具页
     [InlineData("/search", "q=cats+or+dogs")]  // 裸词 OR，不是注入
     [InlineData("/filter", "a=1+and+b=2")]     // 正常 and 条件
+    [InlineData("/help", "search=%22Transactions+in+GIS%22+OR+imputation+OR+%22gap+filling%22")] // 学术站布尔检索
     public void Not_Flagged_Per_Tightened_Rules(string stem, string query)
     {
         var t = ThreatDetector.Detect(E(stem, query));
