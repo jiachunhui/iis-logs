@@ -643,7 +643,7 @@ public sealed class QueryService
 
             if (useIndex && !file.IsCurrent)
             {
-                var snap = _index!.TryGet(file, p.TzId, p.MaxLineLength);
+                var snap = _index!.TryGet(file, p.TzId, p.MaxLineLength, ThreatDetector.Fingerprint);
                 if (snap != null && SnapshotCoversRange(snap, p.FromUtc, p.ToUtc))
                 {
                     var cached = AggregateAccumulator.FromSnapshot(snap, p.TzId);
@@ -755,7 +755,7 @@ public sealed class QueryService
                     snap.MinTicks = fa.MinTicks;
                     snap.MaxTicks = fa.MaxTicks;
                     snap.Complete = true;
-                    _index!.Save(file, p.TzId, p.MaxLineLength, snap);
+                    _index!.Save(file, p.TzId, p.MaxLineLength, snap, ThreatDetector.Fingerprint);
                 }
             }
         }

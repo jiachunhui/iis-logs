@@ -8,6 +8,7 @@ using IisLogs.Query;
 namespace IisLogs.Tests;
 
 /// <summary>端到端验证：非法请求统计进入聚合结果，并在快照（磁盘缓存）往返中保持一致。</summary>
+[Collection("Threat")]
 public class ThreatAggregateTests : IDisposable
 {
     private readonly string _dir;

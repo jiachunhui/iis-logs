@@ -38,6 +38,11 @@ const form = reactive({
   maxScanFiles: 400,
   geoEnable: true,
   geoXdbPath: '',
+  threatEnable: true,
+  threatCountScanner: true,
+  threatIgnorePathsText: '',
+  threatIgnoreIpsText: '',
+  threatIgnoreSitesText: '',
 })
 
 const aiTesting = ref(false)
@@ -79,6 +84,11 @@ function fillForm(s: SettingsDto) {
   form.maxScanFiles = s.query.maxScanFiles
   form.geoEnable = s.geo?.enable ?? true
   form.geoXdbPath = s.geo?.xdbPath || ''
+  form.threatEnable = s.threat?.enable ?? true
+  form.threatCountScanner = s.threat?.countScanner ?? true
+  form.threatIgnorePathsText = (s.threat?.ignorePaths || []).join('\n')
+  form.threatIgnoreIpsText = (s.threat?.ignoreIps || []).join('\n')
+  form.threatIgnoreSitesText = (s.threat?.ignoreSites || []).join('\n')
 }
 
 async function load() {
@@ -129,6 +139,13 @@ async function save() {
       geo: {
         enable: form.geoEnable,
         xdbPath: form.geoXdbPath.trim(),
+      },
+      threat: {
+        enable: form.threatEnable,
+        countScanner: form.threatCountScanner,
+        ignorePaths: form.threatIgnorePathsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+        ignoreIps: form.threatIgnoreIpsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+        ignoreSites: form.threatIgnoreSitesText.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
       },
     }
     if (form.clearAiKey) body.clearAiApiKey = true
@@ -346,6 +363,33 @@ onMounted(load)
             <NInput v-model:value="form.geoXdbPath" placeholder="留空使用内置库；可填写更新版 ip2region_v4.xdb 的路径" />
             <div class="hint">爬虫/搜索引擎识别按 User-Agent 规则内置，无需配置；覆盖百度、Google、必应、搜狗、360、神马、字节、DuckDuckGo、Yandex，以及 GPTBot、ClaudeBot、PerplexityBot、AhrefsBot、SemrushBot、UptimeRobot、curl 等。</div>
           </div>
+        </div>
+      </div>
+
+      <!-- 非法请求识别 -->
+      <div class="panel" style="grid-column: 1 / -1">
+        <div class="panel-head"><span class="panel-title">非法 / 攻击请求识别</span></div>
+        <div class="panel-pad">
+          <div class="field-row">
+            <label class="check-label"><input type="checkbox" v-model="form.threatEnable" /> 启用非法/攻击请求识别（SQL注入、XSS、目录穿越、命令注入、WebShell、扫描探测、可疑方法/UA）</label>
+            <label class="check-label"><input type="checkbox" v-model="form.threatCountScanner" /> 「漏洞扫描探测」计入非法请求总数与高亮</label>
+          </div>
+          <div class="hint">关掉「计入扫描探测」后，扫描器探测不再算作非法请求（噪音大时可关），但 SQL注入/XSS 等仍照常统计；这类仍可在查询页按 <code>threat_category = scanner</code> 单独查看。</div>
+          <div class="field-row" style="margin-top: 12px; align-items: start">
+            <div class="field" style="margin-bottom:0">
+              <label>忽略路径（每行一个，命中即不判为非法）</label>
+              <NInput v-model:value="form.threatIgnorePathsText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" placeholder="例如：&#10;/ueditor/net/upload&#10;/kindeditor/&#10;/my-admin/dashboard" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>忽略来源 IP（支持 * 前缀）</label>
+              <NInput v-model:value="form.threatIgnoreIpsText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" placeholder="例如：&#10;10.0.0.*&#10;203.0.113.7&#10;你的巡检/监控/合作方 IP" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>忽略站点（整站不判非法）</label>
+              <NInput v-model:value="form.threatIgnoreSitesText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" placeholder="每行一个站点名（精确匹配）" />
+            </div>
+          </div>
+          <div class="hint">忽略规则用于豁免你站点自身的正常应用路径/内网来源，避免把编辑器、后台、监控等的正常访问误判为攻击。保存后即时生效，并触发相关统计重算。</div>
         </div>
       </div>
     </div>

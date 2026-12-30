@@ -13,6 +13,25 @@ public class AppConfig
     public AiConfig Ai { get; set; } = new();
     public QueryConfig Query { get; set; } = new();
     public GeoConfig Geo { get; set; } = new();
+    public ThreatConfig Threat { get; set; } = new();
+}
+
+public class ThreatConfig
+{
+    /// <summary>是否启用非法/攻击请求识别（关闭后所有请求都不判为威胁）。</summary>
+    public bool Enable { get; set; } = true;
+
+    /// <summary>「漏洞扫描探测」是否计入非法请求总数与高亮（误报主要来自这一类，可单独关掉，仍可在明细里按 threat_category=scanner 单查）。</summary>
+    public bool CountScanner { get; set; } = true;
+
+    /// <summary>命中这些路径子串（不区分大小写）的请求一律不判为非法——用于豁免站点自身的正常应用路径（如 /ueditor/net/upload）。</summary>
+    public List<string> IgnorePaths { get; set; } = new();
+
+    /// <summary>这些来源 IP 不判为非法；支持精确匹配与以 * 结尾的前缀（如 10.0.0.*、203.0.113.）。</summary>
+    public List<string> IgnoreIps { get; set; } = new();
+
+    /// <summary>这些站点名（精确匹配）完全不判为非法。</summary>
+    public List<string> IgnoreSites { get; set; } = new();
 }
 
 public class GeoConfig
@@ -145,6 +164,10 @@ public static class ConfigLoader
         cfg.Geo ??= new GeoConfig();
         if (cfg.Geo.XdbPath == null) cfg.Geo.XdbPath = "";
         cfg.LogDirs ??= new();
+        cfg.Threat ??= new ThreatConfig();
+        cfg.Threat.IgnorePaths ??= new();
+        cfg.Threat.IgnoreIps ??= new();
+        cfg.Threat.IgnoreSites ??= new();
     }
 
     public static string ResolveApiKey(AppConfig cfg)

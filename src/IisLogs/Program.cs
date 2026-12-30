@@ -64,6 +64,7 @@ public static class Program
         ConfigLoader.Normalize(cfg);
         AppPaths.EnsureDirs();
         if (!File.Exists(AppPaths.ConfigFile)) ConfigLoader.Save(cfg);
+        Geo.ThreatDetector.Configure(cfg.Threat);
 
         if (!ApiEndpoints.IsLoopbackListen(cfg.Server.Listen) && string.IsNullOrWhiteSpace(cfg.Server.TlsCert))
         {

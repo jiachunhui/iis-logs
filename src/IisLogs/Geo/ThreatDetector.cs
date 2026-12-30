@@ -43,9 +43,10 @@ public static class ThreatDetector
             "union select", "union all select", "union distinct select", "information_schema",
             "xp_cmdshell", "sp_executesql", "waitfor delay", "sleep(", "benchmark(", "load_file(",
             "into outfile", "into dumpfile", "group_concat(", "concat_ws(", "extractvalue(", "updatexml(",
-            "pg_sleep(", "@@version", "version()", "table_name from", "column_name from", "0x28", "0x756e696f6e",
-            "or 1=1", "or 1 = 1", "and 1=1", "or 0=0", "or true--", "or '1'='1", "having 1=1", "admin'--",
-            "or 2>1", "and 2>1", "' or ", "\" or ", "' and ", "1'='1",
+            "pg_sleep(", "@@version", "table_name from", "column_name from", "0x28", "0x756e696f6e",
+            // 布尔同语式统一带前导空格，避免 "for 1=1"/"monitor 1=1" 这类正常文本误报
+            " or 1=1", " or 1 = 1", " and 1=1", " or 0=0", " or true--", " or '1'='1", " having 1=1", "admin'--",
+            " or 2>1", " and 2>1", "' or ", "\" or ", "' and ", "1'='1", "%27%20or%20", "%27%20and%20",
         }),
         (Xss, "XSS 注入特征", new[]
         {
@@ -61,9 +62,9 @@ public static class ThreatDetector
         }),
         (CmdI, "命令注入特征", new[]
         {
-            "${jndi:", "ldap://", "rmi://", "dns:", "cmd.exe", "/bin/bash", "/bin/sh", "/bin/nc", "powershell",
-            "-enc ", "whoami", "ifconfig", "/dev/tcp", "%60", "$(", ";cat ", "|cat ", "|/bin/", ";wget ", ";curl ",
-            "|wget ", "|curl ", "nslookup ", "ping -n", "ping%20-n", "cat /etc/", "/etc/passwd;", "&&cat", "||cat",
+            "${jndi:", "ldap://", "rmi://", "cmd.exe", "/bin/bash", "/bin/sh", "/bin/nc", "/bin/cat",
+            "-enc ", "/dev/tcp", "%60", "$(", ";cat ", "|cat ", "|/bin/", ";wget ", ";curl ", ";whoami",
+            "|wget ", "|curl ", "nslookup ", "cat /etc/", "/etc/passwd;", "&&cat", "||cat", ";id;", "|id|",
         }),
         (Webshell, "WebShell / 敏感文件", new[]
         {
@@ -72,17 +73,21 @@ public static class ThreatDetector
             "system(", "passthru(", "shell_exec", "proc_open", "pcntl_", "/.env", "wp-config.php", "/web.config",
             "/.git/", "/.svn/", "/.ds_store", "/.bash_history", "/id_rsa", "/.htaccess", "access.log.bak",
             "database.mdb", "/data.mdb", "/db.mdb", ".sql.gz", "backup.zip", "backup.sql", "/www.zip", "/web.zip",
-            "/shell.php", "/x.php", "/info.php", "/uploadfile", "/crossdomain.xml",
+            "/shell.php", "/sql.php", "/mm.php", "/maloy.php", "/lawok.php",
         }),
         (Scanner, "漏洞扫描 / 探测路径", new[]
         {
-            "/phpmyadmin", "/myadmin", "/pma/", "/adminer", "/manager/html", "/manager/text", "/host-manager",
-            "/jmx-console", "/web-console", "/actuator", "/druid/", "/solr/admin", "/tiny_mce",
-            "/kindeditor", "/ueditor", "/ewebeditor", "/fckeditor", "/ckeditor", "/filemanager", "/elfinder",
-            "/xmlrpc.php", "/wp-login", "/wp-admin", "/vendor/phpunit", "/setup.cgi", "/phpunit",
-            "/phpinfo", "/server-status", "/server-info", "/boaform", "/gponform", "/login.uap", "/cgi-bin/",
-            "/wpscan", "/admin/config", "/wp-content/plugins/duplicator", "/struts/action", "/servlet/",
-            "/web-console/", "/console/login", "/_profiler", "/telescope", "/horizon", "/oauth/token",
+            // 数据库/容器/中间件管理面板（IIS 业务站点自身几乎不会出现，出现即探测）
+            "/phpmyadmin", "/myadmin", "/pma/", "/adminer", "/mysql/", "/webmail/",
+            "/manager/html", "/manager/text", "/host-manager", "/jmx-console", "/web-console",
+            "/actuator", "/druid/", "/solr/admin", "/vendor/phpunit", "/phpunit", "/phpinfo",
+            // 常见漏洞利用路径（非自身技术栈，IIS 业务站点上基本只有机器人才会请求）
+            "/setup.cgi", "/boaform", "/gponform", "/login.uap", "/struts/action", "/servlet/", "/cgi-bin/",
+            "/server-status", "/server-info", "/wpscan", "/xmlrpc.php", "/wp-login", "/wp-admin",
+            "/wp-content/plugins/duplicator",
+            // 富文本编辑器：只匹配其被利用的控制器，不再匹配整个目录名（避免站点自身上传/静态资源误报）
+            "/ueditor/net/controller", "/ueditor/jsp/controller", "/kindeditor/asp/upload_json",
+            "/kindeditor/net/upload_json", "/fckeditor/_samples", "/ewebeditor/admin", "/dialog/admin",
         }),
     };
 
@@ -109,9 +114,9 @@ public static class ThreatDetector
     // 静态资源后缀：这类请求即便命中「编辑器/后台目录名」也多半是站点自身资源，不按探测处理
     private static readonly HashSet<string> StaticExts = new(StringComparer.OrdinalIgnoreCase)
     {
-        "jpg","jpeg","png","gif","bmp","webp","avif","svg","ico","cur",
+        "jpg","jpeg","png","gif","bmp","webp","avif","svg","ico","cur","jfif","heic","tiff","tif",
         "css","js","mjs","map","woff","woff2","ttf","otf","eot",
-        "mp4","webm","ogg","mp3","wav","flac",
+        "mp4","webm","ogg","mp3","wav","flac","m4a","m4v","mov","avi","mkv","swf","flv","ts","wma","mid","midi",
     };
 
     private static bool IsStaticAsset(string? stem)
@@ -123,6 +128,50 @@ public static class ThreatDetector
         if (dot < 0 || dot == name.Length - 1) return false;
         var ext = name[(dot + 1)..];
         return ext.Length <= 6 && StaticExts.Contains(ext);
+    }
+
+    // ===== 运行期可配置（由 Program 从 config.yaml 的 threat 段注入）=====
+    private static volatile bool _enable = true;
+    private static volatile bool _countScanner = true;
+    private static string[] _ignorePaths = Array.Empty<string>();
+    private static string[] _ignoreIps = Array.Empty<string>();
+    private static string[] _ignoreIpsPrefix = Array.Empty<string>();
+    private static string[] _ignoreSites = Array.Empty<string>();
+
+    public static void Configure(Config.ThreatConfig? t)
+    {
+        if (t == null) { _enable = true; _countScanner = true; _ignorePaths = _ignoreIps = _ignoreIpsPrefix = _ignoreSites = Array.Empty<string>(); Fingerprint = "default"; return; }
+        _enable = t.Enable;
+        _countScanner = t.CountScanner;
+        _ignorePaths = (t.IgnorePaths ?? new()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim().ToLowerInvariant()).Distinct().ToArray();
+        var ips = (t.IgnoreIps ?? new()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
+        _ignoreIps = ips.Where(s => !s.EndsWith("*")).ToArray();
+        _ignoreIpsPrefix = ips.Where(s => s.EndsWith("*")).Select(s => s[..^1]).ToArray();
+        _ignoreSites = (t.IgnoreSites ?? new()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToArray();
+        var sig = $"{_enable}|{_countScanner}|" + string.Join(",", _ignorePaths.Select(s => s.Length + ":" + s)) + "|" +
+                  string.Join(",", _ignoreIps.Concat(_ignoreIpsPrefix).OrderBy(s => s, StringComparer.Ordinal)) + "|" +
+                  string.Join(",", _ignoreSites.OrderBy(s => s, StringComparer.Ordinal));
+        Fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sig)))[..16];
+    }
+
+    /// <summary>威胁识别配置指纹：随忽略/开关变化而变，用于让按文件统计缓存失效重算。</summary>
+    public static string Fingerprint { get; private set; } = "default";
+
+    private static bool IsIgnored(LogEntry e, string hay)
+    {
+        if (!string.IsNullOrEmpty(e.Site))
+            foreach (var s in _ignoreSites)
+                if (string.Equals(s, e.Site, StringComparison.OrdinalIgnoreCase)) return true;
+        var ip = e.ClientIp;
+        if (!string.IsNullOrEmpty(ip))
+        {
+            foreach (var x in _ignoreIps) if (string.Equals(x, ip, StringComparison.OrdinalIgnoreCase)) return true;
+            foreach (var p in _ignoreIpsPrefix) if (ip.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        if (_ignorePaths.Length > 0 && hay.Length > 0)
+            foreach (var p in _ignorePaths)
+                if (hay.Contains(p, StringComparison.Ordinal)) return true;
+        return false;
     }
 
     public static ThreatInfo Detect(LogEntry e)
@@ -138,6 +187,9 @@ public static class ThreatDetector
         {
             hay = ((e.UriStem ?? "") + " " + (e.UriQuery ?? "")).ToLowerInvariant();
         }
+
+        if (!_enable) return ThreatInfo.None;
+        if (IsIgnored(e, hay)) return ThreatInfo.None;
 
         var hits = new List<(string Cat, string Reason)>(2);
 
@@ -172,6 +224,10 @@ public static class ThreatDetector
         // User-Agent
         if (!string.IsNullOrWhiteSpace(e.UserAgent) && AttackUaRx.IsMatch(e.UserAgent))
             hits.Add((BadUa, "攻击/扫描工具 UA"));
+
+        // 关闭「计入扫描探测」后，仅命中 scanner 的请求不再算作非法（其它攻击类型不受影响）
+        if (!_countScanner)
+            hits.RemoveAll(h => h.Cat == Scanner);
 
         if (hits.Count == 0) return ThreatInfo.None;
         return PickPrimary(hits);

@@ -14,7 +14,7 @@ namespace IisLogs.Query;
 /// </summary>
 public sealed class FileStatsIndex
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     private readonly string _dir;
     private readonly ConcurrentDictionary<string, FileStatsSnapshot> _mem = new(StringComparer.OrdinalIgnoreCase);
@@ -35,7 +35,7 @@ public sealed class FileStatsIndex
     }
 
     /// <summary>尝试获取与当前文件标识完全匹配的快照；不匹配返回 null。</summary>
-    public FileStatsSnapshot? TryGet(LogFileInfo file, string tzId, int maxLineLength)
+    public FileStatsSnapshot? TryGet(LogFileInfo file, string tzId, int maxLineLength, string threatFp = "default")
     {
         if (!_mem.TryGetValue(file.Path, out var snap))
         {
@@ -47,11 +47,12 @@ public sealed class FileStatsIndex
         if (snap.Size != file.Size || snap.LastWriteTicks != file.LastWriteUtc.Ticks) return null;
         if (!string.Equals(snap.TimeZone, tzId, StringComparison.Ordinal)) return null;
         if (snap.MaxLineLength != maxLineLength) return null;
+        if (!string.Equals(snap.ThreatFp, threatFp, StringComparison.Ordinal)) return null;
         if (!string.Equals(snap.FilePath, file.Path, StringComparison.OrdinalIgnoreCase)) return null;
         return snap;
     }
 
-    public void Save(LogFileInfo file, string tzId, int maxLineLength, FileStatsSnapshot snap)
+    public void Save(LogFileInfo file, string tzId, int maxLineLength, FileStatsSnapshot snap, string threatFp = "default")
     {
         snap.Schema = SchemaVersion;
         snap.FilePath = file.Path;
@@ -59,6 +60,7 @@ public sealed class FileStatsIndex
         snap.LastWriteTicks = file.LastWriteUtc.Ticks;
         snap.TimeZone = tzId;
         snap.MaxLineLength = maxLineLength;
+        snap.ThreatFp = threatFp;
 
         _mem[file.Path] = snap;
         var target = PathFor(file.Path);

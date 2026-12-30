@@ -9,6 +9,7 @@ public sealed class FileStatsSnapshot
     public long LastWriteTicks { get; set; }
     public string TimeZone { get; set; } = "";
     public int MaxLineLength { get; set; }
+    public string ThreatFp { get; set; } = "";
 
     // 文件数据范围与扫描计数
     public long Lines { get; set; }

@@ -40,6 +40,7 @@ public sealed class SettingsUpdate
     public bool ClearAiApiKey { get; set; }
     public QueryConfig? Query { get; set; }
     public GeoConfig? Geo { get; set; }
+    public ThreatConfig? Threat { get; set; }
 }
 
 public sealed class SettingsDto
@@ -52,6 +53,7 @@ public sealed class SettingsDto
     public AiOptionsDto Ai { get; set; } = new();
     public QueryConfig Query { get; set; } = new();
     public GeoConfig Geo { get; set; } = new();
+    public ThreatConfig Threat { get; set; } = new();
     public bool HasAdmin { get; set; }
     public string AdminUsername { get; set; } = "";
     public bool Configured { get; set; }
@@ -338,6 +340,7 @@ public static class ApiEndpoints
                 Ai = state.Ai.GetOptions(),
                 Query = cfg.Query,
                 Geo = cfg.Geo,
+                Threat = cfg.Threat,
                 HasAdmin = admin != null,
                 AdminUsername = admin?.Username ?? "",
                 Configured = true,
@@ -383,6 +386,16 @@ public static class ApiEndpoints
             {
                 cfg.Geo = req.Geo;
                 state.Geo.Reload();
+            }
+            if (req.Threat != null)
+            {
+                var th = req.Threat;
+                th.IgnorePaths = (th.IgnorePaths ?? new()).Select(s => s?.Trim() ?? "").Where(s => s.Length > 0).Distinct().ToList();
+                th.IgnoreIps = (th.IgnoreIps ?? new()).Select(s => s?.Trim() ?? "").Where(s => s.Length > 0).Distinct().ToList();
+                th.IgnoreSites = (th.IgnoreSites ?? new()).Select(s => s?.Trim() ?? "").Where(s => s.Length > 0).Distinct().ToList();
+                cfg.Threat = th;
+                IisLogs.Geo.ThreatDetector.Configure(th);
+                OverviewCache.Clear(); // 威胁判定变了，总览缓存作废
             }
             if (req.Ai != null)
             {

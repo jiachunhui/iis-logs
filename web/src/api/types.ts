@@ -290,6 +290,7 @@ export interface SettingsDto {
     maxScanFiles: number
   }
   geo?: { enable: boolean; xdbPath: string }
+  threat?: { enable: boolean; countScanner: boolean; ignorePaths: string[]; ignoreIps: string[]; ignoreSites: string[] }
   hasAdmin: boolean
   adminUsername: string
   configured: boolean
