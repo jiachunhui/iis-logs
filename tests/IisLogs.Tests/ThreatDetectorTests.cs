@@ -109,6 +109,29 @@ public class ThreatDetectorTests
         Assert.True(ThreatDetector.Detect(E("/a/b/../../etc/passwd.png")).IsThreat);
     }
 
+    [Theory]
+    [InlineData("/a/./b", "")]                 // 单点相对路径 ./
+    [InlineData("/static/./js/app.js", "")]
+    [InlineData("/x", "p=%252e%2520%252e")]     // 仅 %25xx 双编码、未真出现 ../ 或 %2e%2e
+    [InlineData("/tools/whois", "")]           // 站点自有 whois 工具页
+    [InlineData("/search", "q=cats+or+dogs")]  // 裸词 OR，不是注入
+    [InlineData("/filter", "a=1+and+b=2")]     // 正常 and 条件
+    public void Not_Flagged_Per_Tightened_Rules(string stem, string query)
+    {
+        var t = ThreatDetector.Detect(E(stem, query));
+        Assert.False(t.IsThreat, $"按收紧口径不应命中：{stem}?{query} -> {t.Category}");
+    }
+
+    [Theory]
+    [InlineData("/read?f=....//....//etc/passwd", "")]   // 真出现 ../
+    [InlineData("/read?f=..%2f..%2fwin.ini", "")]
+    [InlineData("/a", "p=%2e%2e%2f%2e%2e")]              // %2e%2e 上级目录
+    public void Real_Traversal_Still_Flagged(string stem, string query)
+    {
+        var t = ThreatDetector.Detect(E(stem, query));
+        Assert.True(t.IsThreat && t.Category == ThreatDetector.Traversal, $"真穿越应命中：{stem}?{query}");
+    }
+
     [Fact]
     public void Filter_IsThreat_And_Category_Works()
     {

@@ -56,7 +56,8 @@ public static class ThreatDetector
         }),
         (Traversal, "目录穿越特征", new[]
         {
-            "../", "..\\", "..%2f", "..%5c", "%2e%2e", "%2e/", "..%c0%af", "..%c1%9c", ".%2f", "%2e%2e%2f",
+            // 只认真正的上级目录：../ ..\ \..\ ..%2f %2e%2e 多重点；单独的 ./ %2e/ .%2f 属正常相对路径，不判穿越
+            "../", "..\\", "\\..\\", "..%2f", "..%5c", "%2e%2e", "....//", "..../", "..%c0%af", "..%c1%9c", "%2e%2e%2f",
             "/etc/passwd", "/etc/shadow", "boot.ini", "win.ini", "system.ini", "\\windows\\", "/proc/self",
             "%00", "\0",
         }),
@@ -94,11 +95,13 @@ public static class ThreatDetector
     // 需要正则的组合特征
     private static readonly (string Cat, string Reason, Regex Rx)[] RegexRules =
     {
-        (SqlI, "SQL 布尔/报错注入", new Regex(@"('|%27|\b)\s*(or|and)\s+(['""]?\d+['""]?\s*[=<>]|\btrue\b|\bfalse\b)|'\s*(or|and)\s*'", Rx)),
+        // 需有引号上下文或数字同语式才判注入；单独的 or/and/true/false 单词不算（避免正常搜索词误报）
+        (SqlI, "SQL 布尔/报错注入", new Regex(@"('|%27)\s*(or|and)\s|\b(or|and)\b\s+['""]?\d+['""]?\s*(=|<>|>=|<=|>|<)\s*['""]?\d|'\s*(or|and)\s*'", Rx)),
         (SqlI, "SQL 注释/堆叠", new Regex(@"(\-\-|/\*!|;)\s*(drop|delete|insert|update|select|union)\b|\bunion\b[\s/+]*\bselect\b|/\*\w+\*/", Rx)),
         (Xss, "XSS 标签/事件", new Regex(@"<\s*(script|img|svg|iframe|a|body|input|object|details|marquee)\b|%3cscript|&#x?0*3c", Rx)),
         (CmdI, "命令拼接/管道", new Regex(@"[;|&`]?\s*(cat|ls|rm|wget|curl|nc|bash|sh|whoami)\s+[;&|`]|%3b|%7c", Rx)),
-        (Traversal, "多重/异常编码穿越", new Regex(@"%25[0-9a-f]{2}|%c0%af|%e0%80%af|\.\./\.\./|%2e%2e%2f", Rx)),
+        // 只认上级目录真实出现或超长编码绕过；不再把单纯 %25xx 双编码当穿越
+        (Traversal, "多重/异常编码穿越", new Regex(@"\.\./\.\.|\.\.%2f|%c0%af|%e0%80%af|%2e%2e%2f", Rx)),
     };
 
     // 攻击工具 / 扫描器 User-Agent
