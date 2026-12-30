@@ -84,6 +84,31 @@ public class ThreatDetectorTests
     }
 
     [Fact]
+    public void StaticEditorAsset_Is_Not_Flagged()
+    {
+        // 站点自身文章的配图（死链 404），不应判为扫描探测
+        var t = ThreatDetector.Detect(E("/ueditor/net/upload/image/20150730/6357386838015505833204967.png"));
+        Assert.False(t.IsThreat, $"编辑器目录下的静态图片被误判：{t.Category}");
+    }
+
+    [Theory]
+    [InlineData("/ueditor/net/controller.ashx", "action=config")]      // 真正的 UEditor 探测（非静态后缀）
+    [InlineData("/kindeditor/asp/upload_json.asp", "")]
+    public void Editor_Probe_Endpoints_Still_Flagged(string stem, string query)
+    {
+        var t = ThreatDetector.Detect(E(stem, query));
+        Assert.True(t.IsThreat, "编辑器控制器/探测请求应仍被识别");
+    }
+
+    [Fact]
+    public void Static_Url_With_Payload_Still_Flagged()
+    {
+        // 即便以 .png 结尾，穿越/注入仍要抓
+        Assert.True(ThreatDetector.Detect(E("/img/logo.png", "id=1+union+select+1,2")).IsThreat);
+        Assert.True(ThreatDetector.Detect(E("/a/b/../../etc/passwd.png")).IsThreat);
+    }
+
+    [Fact]
     public void Filter_IsThreat_And_Category_Works()
     {
         var attack = E("/p", "id=1 union select 1,2");

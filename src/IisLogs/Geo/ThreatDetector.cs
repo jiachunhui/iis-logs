@@ -106,6 +106,25 @@ public static class ThreatDetector
         "GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE", "CONNECT",
     };
 
+    // 静态资源后缀：这类请求即便命中「编辑器/后台目录名」也多半是站点自身资源，不按探测处理
+    private static readonly HashSet<string> StaticExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "jpg","jpeg","png","gif","bmp","webp","avif","svg","ico","cur",
+        "css","js","mjs","map","woff","woff2","ttf","otf","eot",
+        "mp4","webm","ogg","mp3","wav","flac",
+    };
+
+    private static bool IsStaticAsset(string? stem)
+    {
+        if (string.IsNullOrEmpty(stem)) return false;
+        int slash = stem.LastIndexOf('/');
+        var name = slash >= 0 ? stem[(slash + 1)..] : stem;
+        int dot = name.LastIndexOf('.');
+        if (dot < 0 || dot == name.Length - 1) return false;
+        var ext = name[(dot + 1)..];
+        return ext.Length <= 6 && StaticExts.Contains(ext);
+    }
+
     public static ThreatInfo Detect(LogEntry e)
     {
         string hay;
@@ -122,9 +141,15 @@ public static class ThreatDetector
 
         var hits = new List<(string Cat, string Reason)>(2);
 
+        // 请求的是图片/CSS/JS/字体等静态资源时，不再按「目录名」判为扫描/WebShell 探测
+        // （例如站点自身 /ueditor/net/upload/image/xxx.png 的死链图片，属正常访问）。
+        // SQL注入 / XSS / 命令注入 / 目录穿越 仍照常检测——payload 常直接塞在图片 URL 里。
+        bool staticAsset = IsStaticAsset(e.UriStem);
+
         // URL 类特征
         foreach (var (cat, reason, needles) in LiteralRules)
         {
+            if (staticAsset && (cat == Scanner || cat == Webshell)) continue;
             foreach (var n in needles)
             {
                 if (hay.Contains(n, StringComparison.Ordinal)) { hits.Add((cat, reason)); break; }
