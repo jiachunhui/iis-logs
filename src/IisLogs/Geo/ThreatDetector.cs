@@ -26,7 +26,7 @@ public static class ThreatDetector
     public const string BadUa = "badua";
 
     // 命中优先级：越靠前越优先作为主类别
-    private static readonly string[] Priority = { SqlI, CmdI, Traversal, Xss, Webshell, BadUa, Scanner, BadMethod };
+    private static readonly string[] Priority = { SqlI, CmdI, Webshell, Traversal, Xss, BadUa, Scanner, BadMethod };
 
     private static readonly RegexOptions Rx = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
 
@@ -59,13 +59,14 @@ public static class ThreatDetector
         {
             // 只认真正的上级目录：../ ..\ \..\ ..%2f %2e%2e 多重点；单独的 ./ %2e/ .%2f 属正常相对路径，不判穿越
             "../", "..\\", "\\..\\", "..%2f", "..%5c", "%2e%2e", "....//", "..../", "..%c0%af", "..%c1%9c", "%2e%2e%2f",
-            "/etc/passwd", "/etc/shadow", "boot.ini", "win.ini", "system.ini", "\\windows\\", "/proc/self",
+            // 去掉裸 \windows\（正常搜索 "C:\Windows\..." 会误报）；真穿越带 ../ 或 win.ini 等仍能命中
+            "/etc/passwd", "/etc/shadow", "boot.ini", "win.ini", "system.ini", "/proc/self", "/dev/stdin",
             "%00", "\0",
         }),
         (CmdI, "命令注入特征", new[]
         {
             "${jndi:", "ldap://", "rmi://", "cmd.exe", "/bin/bash", "/bin/sh", "/bin/nc", "/bin/cat",
-            "-enc ", "/dev/tcp", "%60", "$(", ";cat ", "|cat ", "|/bin/", ";wget ", ";curl ", ";whoami",
+            "-enc ", "/dev/tcp", "$(", ";cat ", "|cat ", "|/bin/", ";wget ", ";curl ", ";whoami",
             "|wget ", "|curl ", "nslookup ", "cat /etc/", "/etc/passwd;", "&&cat", "||cat", ";id;", "|id|",
         }),
         (Webshell, "WebShell / 敏感文件", new[]

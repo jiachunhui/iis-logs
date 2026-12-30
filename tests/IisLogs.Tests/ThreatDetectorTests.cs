@@ -25,6 +25,7 @@ public class ThreatDetectorTests
     [InlineData("/a", "run=eval(base64_decode($_POST[1]))", ThreatDetector.Webshell)]
     [InlineData("/phpmyadmin/index.php", "", ThreatDetector.Scanner)]
     [InlineData("/.env", "", ThreatDetector.Webshell)]
+    [InlineData("/x", "v=Shared Sub New : HttpContext.Current.Response.Write(1)", ThreatDetector.Webshell)] // 蚁剑内存马归 webshell
     public void Detects_Attacks(string stem, string query, string expectedCategory)
     {
         var t = ThreatDetector.Detect(E(stem, query));
@@ -117,6 +118,8 @@ public class ThreatDetectorTests
     [InlineData("/search", "q=cats+or+dogs")]  // 裸词 OR，不是注入
     [InlineData("/filter", "a=1+and+b=2")]     // 正常 and 条件
     [InlineData("/help", "search=%22Transactions+in+GIS%22+OR+imputation+OR+%22gap+filling%22")] // 学术站布尔检索
+    [InlineData("/search", "value=%60%60%60%60%60%60")]      // 一串反引号，无命令
+    [InlineData("/search", "value=C:%5CWindows%5CSystem32%5Cdrivers%5Cfoo.inf")] // 搜 Windows 路径
     public void Not_Flagged_Per_Tightened_Rules(string stem, string query)
     {
         var t = ThreatDetector.Detect(E(stem, query));
